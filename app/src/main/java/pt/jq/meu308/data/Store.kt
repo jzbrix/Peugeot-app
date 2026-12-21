@@ -149,6 +149,26 @@ object Store {
         get() = prefs.getBoolean("alwaysOn", false)
         set(v) = prefs.edit().putBoolean("alwaysOn", v).apply()
 
+    /** App de navegação: "waze" ou "google". */
+    var navApp: String
+        get() = prefs.getString("navApp", "waze") ?: "waze"
+        set(v) = prefs.edit().putString("navApp", v).apply()
+
+    /** Abrir o Modo carro quando o telemóvel se liga ao carro. */
+    var carModeAuto: Boolean
+        get() = prefs.getBoolean("carModeAuto", true)
+        set(v) = prefs.edit().putBoolean("carModeAuto", v).apply()
+
+    /** Abrir também a app de navegação quando se liga ao carro. */
+    var navAuto: Boolean
+        get() = prefs.getBoolean("navAuto", false)
+        set(v) = prefs.edit().putBoolean("navAuto", v).apply()
+
+    /** Casa (latitude,longitude) ou vazio. */
+    var home: String
+        get() = prefs.getString("home", "") ?: ""
+        set(v) = prefs.edit().putString("home", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()

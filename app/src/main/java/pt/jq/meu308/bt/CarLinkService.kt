@@ -23,7 +23,10 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import android.provider.Settings
+import pt.jq.meu308.CarModeActivity
 import pt.jq.meu308.MainActivity
+import pt.jq.meu308.ui.Nav
 import pt.jq.meu308.R
 import pt.jq.meu308.data.Store
 import pt.jq.meu308.protocol.ActivationAck
@@ -83,6 +86,7 @@ class CarLinkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SIMULATE_END) { endSimulation(); return START_STICKY }
         if (!hasBtPermission()) {
             Store.log("Sem permissão Bluetooth — abra a app e conceda a permissão.")
             stopSelf()
@@ -100,6 +104,7 @@ class CarLinkService : Service() {
             handler.removeCallbacks(idleCheck)
             handler.postDelayed(idleCheck, 15_000)
         }
+        if (intent?.action == ACTION_SIMULATE) startSimulation()
         return START_STICKY
     }
 
@@ -167,6 +172,7 @@ class CarLinkService : Service() {
         try { if (Store.carAddress.isEmpty()) Store.carAddress = s.remoteDevice.address } catch (_: Exception) {}
         Store.status.value = Store.status.value.copy(connected = true, lastContact = System.currentTimeMillis(), lastError = null)
         updateNotification("Ligado a $name")
+        handler.post { onCarConnected() }
 
         val vin = Store.vin
         if (vin.length != 17) {
@@ -239,6 +245,68 @@ class CarLinkService : Service() {
         updateNotification("À espera do carro…")
     }
 
+    // ---------- modo carro ----------
+    /** O telemóvel ligou-se ao carro: abre o Modo carro e, se pedido, a navegação. */
+    private fun onCarConnected() {
+        if (Store.carModeAuto) {
+            val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            // O Android só deixa abrir ecrãs a partir de segundo plano com a permissão "sobrepor a outras apps";
+            // em qualquer caso fica uma notificação para abrir com um toque.
+            if (canOpenFromBackground()) try { startActivity(i) } catch (_: Exception) {}
+            notifyCarMode()
+        }
+        if (Store.navAuto && canOpenFromBackground()) {
+            handler.postDelayed({ Nav.openNavApp(this) }, if (Store.carModeAuto) 1500 else 0)
+        }
+    }
+
+    private fun canOpenFromBackground() = Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(this)
+
+    private fun notifyCarMode() {
+        try {
+            val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val pi = PendingIntent.getActivity(this, 4, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(this, CH_CAR)
+                .setSmallIcon(R.drawable.ic_car)
+                .setContentTitle("Ligado ao 308")
+                .setContentText("Toque para abrir o Modo carro")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setTimeoutAfter(10 * 60_000L)
+                .setContentIntent(pi)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(4, n)
+        } catch (_: SecurityException) {}
+    }
+
+    private val simEnd = Runnable { endSimulation() }
+
+    /** Finge que o carro se ligou (para testar o Modo carro em casa). */
+    private fun startSimulation() {
+        if (sessionActive && Store.status.value.headUnit != "Simulação") return // carro verdadeiro ligado
+        Store.log("Simulação: o carro liga-se daqui a 5 segundos")
+        handler.removeCallbacks(simEnd)
+        handler.postDelayed({
+            sessionActive = true
+            Store.status.value = Store.status.value.copy(connected = true, headUnit = "Simulação", lastContact = System.currentTimeMillis())
+            updateNotification("Ligado ao 308 (simulação)")
+            Store.log("Simulação: carro ligado")
+            onCarConnected()
+            handler.postDelayed(simEnd, 3 * 60_000L)
+        }, 5000)
+    }
+
+    private fun endSimulation() {
+        handler.removeCallbacks(simEnd)
+        if (Store.status.value.headUnit != "Simulação") return
+        sessionActive = false
+        idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
+        Store.status.value = Store.status.value.copy(connected = false, headUnit = null)
+        try { getSystemService(NotificationManager::class.java).cancel(4) } catch (_: Exception) {}
+        updateNotification("À espera do carro…")
+        Store.log("Simulação: carro desligado")
+    }
+
     private fun send(out: OutputStream, m: AltranMessage, key: ByteArray, label: String) {
         val bytes = m.encrypt(key)
         out.write(bytes)
@@ -252,6 +320,7 @@ class CarLinkService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "Ligação ao carro", NotificationManager.IMPORTANCE_MIN))
             nm.createNotificationChannel(NotificationChannel(CH_TRIPS, "Novas viagens", NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CH_CAR, "Modo carro", NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
@@ -310,6 +379,17 @@ class CarLinkService : Service() {
         private const val IDLE_TIMEOUT_MS = 120_000L
         private const val CH_SERVICE = "servico"
         private const val CH_TRIPS = "viagens"
+        private const val CH_CAR = "modo_carro"
+        const val ACTION_SIMULATE = "pt.jq.meu308.SIMULATE"
+        const val ACTION_SIMULATE_END = "pt.jq.meu308.SIMULATE_END"
+
+        fun simulate(ctx: Context) {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, CarLinkService::class.java).setAction(ACTION_SIMULATE))
+        }
+
+        fun endSimulation(ctx: Context) {
+            if (isRunning) ctx.startService(Intent(ctx, CarLinkService::class.java).setAction(ACTION_SIMULATE_END))
+        }
 
         fun start(ctx: Context) {
             ContextCompat.startForegroundService(ctx, Intent(ctx, CarLinkService::class.java))

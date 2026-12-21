@@ -97,6 +97,9 @@ fun MoreScreen() {
         }
 
         HorizontalDivider(color = Palette.PainelAlto)
+        CarModeSettings()
+
+        HorizontalDivider(color = Palette.PainelAlto)
         Text("Funcionamento em segundo plano", style = MaterialTheme.typography.titleMedium)
         Text("Para receber as viagens com a app fechada, desative a otimização de bateria para esta app.",
             color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
@@ -162,4 +165,79 @@ fun MoreScreen() {
         title = { Text("Apagar as viagens do telemóvel?") },
         text = { Text("As viagens guardadas nesta app são apagadas. O carro não é afetado.") },
     )
+}
+
+
+@Composable
+private fun CarModeSettings() {
+    val ctx = LocalContext.current
+    var nav by remember { mutableStateOf(Store.navApp) }
+    var auto by remember { mutableStateOf(Store.carModeAuto) }
+    var navAuto by remember { mutableStateOf(Store.navAuto) }
+    var home by remember { mutableStateOf(Store.home) }
+    val status by Store.status.collectAsState()
+    val trips by Store.trips.collectAsState()
+    // Atualiza o estado da permissão ao voltar das definições do Android.
+    var overlayCheck by remember { mutableStateOf(0) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) overlayCheck++ }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    val canOverlay = remember(overlayCheck) { Settings.canDrawOverlays(ctx) }
+
+    Text("Modo carro", style = MaterialTheme.typography.titleMedium)
+    Text("App de navegação", style = MaterialTheme.typography.bodyLarge)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("waze" to "Waze", "google" to "Google Maps").forEach { (k, label) ->
+            androidx.compose.material3.FilterChip(nav == k, { nav = k; Store.navApp = k }, label = { Text(label) })
+        }
+    }
+
+    SwitchRow("Abrir o Modo carro ao ligar ao 308", "Quando o telemóvel se liga ao carro por Bluetooth.", auto) { auto = it; Store.carModeAuto = it }
+    SwitchRow("Abrir também o ${if (nav == "waze") "Waze" else "Google Maps"}", "Abre a navegação logo a seguir ao Modo carro.", navAuto) { navAuto = it; Store.navAuto = it }
+
+    if (!canOverlay) {
+        Text("Para o Android deixar a app abrir sozinha, dê a permissão \"Mostrar sobre outras apps\". Sem ela, aparece só uma notificação para tocar.",
+            color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton({
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+        }) { Text("Permitir abrir sozinha") }
+    } else {
+        Text("A app pode abrir sozinha quando liga ao carro.", color = Palette.Verde, style = MaterialTheme.typography.bodySmall)
+    }
+
+    Text("Casa", style = MaterialTheme.typography.bodyLarge)
+    Text(
+        if (home.isNotEmpty()) "Definida (" + home.split(",").joinToString(", ") { it.take(7) } + ")"
+        else if (nav == "waze") "Não definida — o botão Casa usa a Casa guardada no Waze."
+        else "Não definida.",
+        color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall,
+    )
+    val carHere = trips.maxByOrNull { it.endDate }?.endPoint
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ carHere?.let { val v = "${it.lat},${it.lon}"; Store.home = v; home = v } }, enabled = carHere != null) {
+            Text("Casa = onde o carro está")
+        }
+        if (home.isNotEmpty()) TextButton({ Store.home = ""; home = "" }) { Text("Apagar") }
+    }
+
+    val simulating = status.connected && status.headUnit == "Simulação"
+    Button({ if (simulating) CarLinkService.endSimulation(ctx) else CarLinkService.simulate(ctx) }) {
+        Text(if (simulating) "Terminar simulação" else "Simular ligação ao carro")
+    }
+    Text("O carro \"liga-se\" 5 segundos depois de tocar. Vá para o ecrã inicial do telemóvel para ver o Modo carro a abrir sozinho. A simulação termina ao fim de 3 minutos.",
+        color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked, onChange)
+    }
 }

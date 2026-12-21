@@ -49,6 +49,7 @@ fun HomeScreen(openTrip: (Trip) -> Unit, goMore: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("308 SW", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            TextButton({ ctx.startActivity(Intent(ctx, pt.jq.meu308.CarModeActivity::class.java)) }) { Text("Modo carro") }
             StatusPill(status.connected, status.serviceRunning)
         }
 
@@ -145,4 +146,4 @@ fun HomeScreen(openTrip: (Trip) -> Unit, goMore: () -> Unit) {
     }
 }
 
-fun navigate(ctx: Context, p: Geo) = openInMaps(ctx, p)
+fun navigate(ctx: Context, p: Geo) = Nav.navigateTo(ctx, p, "O meu carro")
