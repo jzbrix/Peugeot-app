@@ -272,7 +272,8 @@ fun TripDetail(t: Trip, onBack: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = Palette.Asfalto, contentColor = Palette.Giz) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Box {
-            if (end != null) TripMap(end, Modifier.fillMaxWidth().height(340.dp).clipToBounds(), start = start, interactive = true)
+            if (end != null) TripMap(end, Modifier.fillMaxWidth().height(340.dp).clipToBounds(), start = start, interactive = true,
+                onClick = { openRouteInMaps(ctx, start, end) })
             else Box(Modifier.fillMaxWidth().height(120.dp).background(Palette.Painel))
             IconButton(onBack, Modifier.statusBarsPadding().padding(8.dp).clip(CircleShape).background(Palette.Asfalto)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Voltar", tint = Palette.Giz)
@@ -306,7 +307,7 @@ fun TripDetail(t: Trip, onBack: () -> Unit) {
                 Stat(fmtNum(t.startKm), "km à partida", Modifier.weight(1f))
                 Stat(fmtNum(t.endKm), "km à chegada", Modifier.weight(1f))
             }
-            if (end != null) TextButton({ navigate(ctx, end) }) { Text("Abrir no Google Maps") }
+            if (end != null) TextButton({ openRouteInMaps(ctx, start, end) }) { Text("Abrir no Google Maps") }
             TextButton({ showRaw = !showRaw }) { Text(if (showRaw) "Esconder dados técnicos" else "Ver dados técnicos") }
             if (showRaw) Text("Viagem #${t.number}\n${t.rawHex}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Palette.Nevoa)
             TextButton({ confirmDelete = true }) { Text("Apagar esta viagem", color = Palette.Travao) }

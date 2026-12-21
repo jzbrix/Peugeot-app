@@ -39,7 +39,7 @@ private const val NIGHT_STYLE = """[
 ]"""
 
 @Composable
-fun GoogleTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolean) {
+fun GoogleTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolean, onClick: (() -> Unit)? = null) {
     val endLL = LatLng(end.lat, end.lon)
     val startLL = start?.let { LatLng(it.lat, it.lon) }
     val camera = rememberCameraPositionState(key = "${end.lat},${end.lon},${start?.lat}") {
@@ -49,6 +49,7 @@ fun GoogleTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolea
     GoogleMap(
         modifier = modifier,
         cameraPositionState = camera,
+        onMapClick = { onClick?.invoke() },
         onMapLoaded = {
             if (startLL != null && startLL != endLL) {
                 val b = LatLngBounds.builder().include(startLL).include(endLL).build()
@@ -68,8 +69,8 @@ fun GoogleTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolea
                 pattern = listOf(Dash(36f), Gap(26f)),
             )
             Marker(state = MarkerState(startLL), icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE),
-                title = "Partida", anchor = androidx.compose.ui.geometry.Offset(0.5f, 1f))
+                title = "Partida", onClick = { onClick?.invoke(); onClick != null }, anchor = androidx.compose.ui.geometry.Offset(0.5f, 1f))
         }
-        Marker(state = MarkerState(endLL), icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE), title = "Chegada")
+        Marker(state = MarkerState(endLL), icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE), title = "Chegada", onClick = { onClick?.invoke(); onClick != null })
     }
 }

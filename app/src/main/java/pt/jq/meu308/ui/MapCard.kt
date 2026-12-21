@@ -46,9 +46,21 @@ private fun dot(ctx: Context, fill: Int, ring: Int, sizeDp: Int): BitmapDrawable
  * (o carro só envia início e fim, não o percurso).
  */
 @Composable
-fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interactive: Boolean = false) {
-    if (hasGoogleMaps) GoogleTripMap(end, modifier, start, interactive)
-    else OsmTripMap(end, modifier, start, interactive)
+fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interactive: Boolean = false, onClick: (() -> Unit)? = null) {
+    if (hasGoogleMaps) GoogleTripMap(end, modifier, start, interactive, onClick)
+    else OsmTripMap(end, modifier, start, interactive, onClick)
+}
+
+/** Abre o Google Maps com o percurso de carro entre a partida e a chegada. */
+fun openRouteInMaps(ctx: Context, start: Geo?, end: Geo) {
+    if (start == null || (start.lat == end.lat && start.lon == end.lon)) { openInMaps(ctx, end, "Chegada"); return }
+    val uri = android.net.Uri.parse(
+        "https://www.google.com/maps/dir/?api=1&origin=${start.lat},${start.lon}&destination=${end.lat},${end.lon}&travelmode=driving"
+    )
+    val google = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+    try { ctx.startActivity(google) } catch (_: Exception) {
+        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
+    }
 }
 
 /** Há chave da Google configurada na compilação? */
@@ -64,7 +76,7 @@ fun openInMaps(ctx: Context, p: Geo, label: String = "O meu carro") {
 }
 
 @Composable
-private fun OsmTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolean) {
+private fun OsmTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolean, onClick: (() -> Unit)?) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val map = remember {
@@ -98,6 +110,10 @@ private fun OsmTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: B
     }
     AndroidView(factory = { map }, modifier = modifier.clipToBounds(), update = { m ->
         m.overlays.clear()
+        if (onClick != null) m.overlays.add(org.osmdroid.views.overlay.MapEventsOverlay(object : org.osmdroid.events.MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean { onClick(); return true }
+            override fun longPressHelper(p: GeoPoint?): Boolean = false
+        }))
         val endP = GeoPoint(end.lat, end.lon)
         if (start != null) {
             val s = GeoPoint(start.lat, start.lon)
