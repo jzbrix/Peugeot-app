@@ -17,6 +17,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.util.Calendar
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,10 +60,77 @@ import pt.jq.meu308.data.Store
 import pt.jq.meu308.data.liters
 import pt.jq.meu308.protocol.Trip
 
+/** Filtros de período da lista de viagens. */
+private enum class Period(val label: String) {
+    TODAY("Hoje"), WEEK("Esta semana"), MONTH("Este mês"), LAST_MONTH("Mês passado"),
+    YEAR("Este ano"), ALL("Tudo"), CUSTOM("Escolher datas…")
+}
+
+/** Início do dia local (segundos) para a data dada. */
+private fun localDayStart(c: Calendar): Long {
+    c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+    return c.timeInMillis / 1000
+}
+
+/** Intervalo [início, fim) em segundos. */
+private fun rangeOf(p: Period, custom: Pair<Long, Long>?): Pair<Long, Long>? {
+    val c = Calendar.getInstance(PT).apply { firstDayOfWeek = Calendar.MONDAY }
+    val today = localDayStart(c)
+    return when (p) {
+        Period.ALL -> null
+        Period.TODAY -> today to today + 86400
+        Period.WEEK -> {
+            val d = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7 // segunda = 0
+            (today - d * 86400L) to today + 86400
+        }
+        Period.MONTH -> { c.set(Calendar.DAY_OF_MONTH, 1); localDayStart(c) to today + 86400 }
+        Period.LAST_MONTH -> {
+            c.set(Calendar.DAY_OF_MONTH, 1); val endM = localDayStart(c)
+            c.add(Calendar.MONTH, -1); localDayStart(c) to endM
+        }
+        Period.YEAR -> { c.set(Calendar.DAY_OF_YEAR, 1); localDayStart(c) to today + 86400 }
+        Period.CUSTOM -> custom
+    }
+}
+
+/** O calendário devolve meia-noite UTC; converte para meia-noite local. */
+private fun utcMidnightToLocal(ms: Long): Long {
+    val u = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = ms }
+    val l = Calendar.getInstance()
+    l.clear(); l.set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH))
+    return l.timeInMillis / 1000
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripsScreen(openTrip: (Trip) -> Unit) {
     val trips by Store.trips.collectAsState()
     Store.prices.collectAsState().value // recompõe quando o preço muda
+    var period by rememberSaveable { mutableStateOf(Period.MONTH) }
+    var custom by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
+    var picking by remember { mutableStateOf(false) }
+
+    if (picking) {
+        val state = rememberDateRangePickerState()
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton({
+                    val a = state.selectedStartDateMillis
+                    val b = state.selectedEndDateMillis ?: a
+                    if (a != null && b != null) {
+                        custom = utcMidnightToLocal(a) to utcMidnightToLocal(b) + 86400
+                        period = Period.CUSTOM
+                    }
+                    picking = false
+                }, enabled = state.selectedStartDateMillis != null) { Text("Mostrar viagens") }
+            },
+            dismissButton = { TextButton({ picking = false }) { Text("Cancelar") } },
+        ) {
+            DateRangePicker(state, Modifier.weight(1f), title = { Text("Escolha o período", Modifier.padding(start = 24.dp, top = 16.dp)) })
+        }
+    }
+
     if (trips.isEmpty()) {
         Column(Modifier.padding(20.dp)) {
             SectionTitle("Viagens")
@@ -62,25 +139,72 @@ fun TripsScreen(openTrip: (Trip) -> Unit) {
         }
         return
     }
-    val sorted = trips.sortedByDescending { it.startDate }
-    val byMonth = sorted.groupBy { monthKey(it.startDate) }
+    val range = rangeOf(period, custom)
+    val shown = trips.filter { range == null || it.startDate in range.first until range.second }
+        .sortedByDescending { it.startDate }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        byMonth.forEach { (_, monthTrips) ->
-            item(key = "m${monthTrips.first().startDate}") { MonthHeader(monthTrips) }
-            monthTrips.groupBy { dayKey(it.startDate) }.forEach { (day, dayTrips) ->
-                item(key = "d$day") {
-                    Text(dayLabel(dayTrips.first().startDate), style = MaterialTheme.typography.labelLarge, color = Palette.Nevoa,
-                        modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
+        item(key = "filtros") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 12.dp),
+            ) {
+                items(Period.entries) { p ->
+                    val label = if (p == Period.CUSTOM && period == Period.CUSTOM && custom != null)
+                        "${fmtDay(custom!!.first)} a ${fmtDay(custom!!.second - 86400)}" else p.label
+                    FilterChip(
+                        selected = period == p,
+                        onClick = { if (p == Period.CUSTOM) picking = true else period = p },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Palette.Ambar, selectedLabelColor = Palette.Asfalto,
+                            labelColor = Palette.Giz, containerColor = Palette.Painel,
+                        ),
+                        border = null,
+                    )
                 }
-                items(dayTrips, key = { "${it.number}-${it.startDate}" }) { TripRow(it) { openTrip(it) } }
             }
+        }
+        if (shown.isEmpty()) {
+            item(key = "vazio") {
+                Text("Não há viagens neste período.", color = Palette.Nevoa, modifier = Modifier.padding(20.dp))
+            }
+        } else if (period == Period.ALL) {
+            shown.groupBy { monthKey(it.startDate) }.forEach { (_, monthTrips) ->
+                item(key = "m${monthTrips.first().startDate}") { MonthHeader(fmtMonth(monthTrips.first().startDate), monthTrips) }
+                dayGroups(monthTrips, openTrip)
+            }
+        } else {
+            item(key = "resumo") {
+                val title = when (period) {
+                    Period.MONTH, Period.LAST_MONTH -> fmtMonth(shown.first().startDate)
+                    Period.CUSTOM -> custom?.let { "${fmtDay(it.first)} a ${fmtDay(it.second - 86400)}" } ?: ""
+                    else -> period.label
+                }
+                MonthHeader(title, shown)
+            }
+            dayGroups(shown, openTrip)
         }
     }
 }
 
+private fun LazyListScope.dayGroups(list: List<Trip>, openTrip: (Trip) -> Unit) {
+    list.groupBy { dayKey(it.startDate) }.forEach { (day, dayTrips) ->
+        item(key = "d$day") {
+            val km = dayTrips.sumOf { it.distanceKm.coerceAtLeast(0.0) }
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)) {
+                Text(dayLabel(dayTrips.first().startDate), style = MaterialTheme.typography.labelLarge, color = Palette.Nevoa,
+                    modifier = Modifier.weight(1f))
+                Text(fmtKm(km), style = MaterialTheme.typography.labelLarge, color = Palette.Nevoa)
+            }
+        }
+        items(dayTrips, key = { "${it.number}-${it.startDate}" }) { TripRow(it) { openTrip(it) } }
+    }
+}
+
 @Composable
-private fun MonthHeader(trips: List<Trip>) {
+private fun MonthHeader(title: String, trips: List<Trip>) {
     val km = trips.sumOf { it.distanceKm.coerceAtLeast(0.0) }
     val cost = trips.mapNotNull { Store.costOf(it) }.takeIf { it.isNotEmpty() }?.sum()
     val l = trips.sumOf { it.liters }
@@ -89,7 +213,7 @@ private fun MonthHeader(trips: List<Trip>) {
             .clip(RoundedCornerShape(24.dp)).background(Palette.Painel).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(fmtMonth(trips.first().startDate), style = MaterialTheme.typography.titleLarge)
+        Text(title, style = MaterialTheme.typography.titleLarge)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Stat(fmtNum(km, 1), "${trips.size} viagens", unit = "km")
             Stat(fmtDur(trips.sumOf { it.durationSec.coerceAtLeast(0) }), "ao volante")

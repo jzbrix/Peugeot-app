@@ -18,6 +18,7 @@ fun fmtEur(v: Double) = fmtNum(v, 2) + " €"
 fun fmtTime(sec: Long): String = if (sec <= 0) "—" else SimpleDateFormat("HH:mm", PT).format(Date(sec * 1000))
 fun fmtDateLong(sec: Long): String = SimpleDateFormat("EEEE, d 'de' MMMM", PT).format(Date(sec * 1000)).replaceFirstChar { it.uppercase() }
 fun fmtDateShort(sec: Long): String = SimpleDateFormat("d MMM yyyy, HH:mm", PT).format(Date(sec * 1000))
+fun fmtDay(sec: Long): String = SimpleDateFormat("d MMM", PT).format(Date(sec * 1000))
 fun fmtMonth(sec: Long): String = SimpleDateFormat("MMMM yyyy", PT).format(Date(sec * 1000)).replaceFirstChar { it.uppercase() }
 
 fun fmtDur(sec: Long): String {
