@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.CallLog
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.speech.RecognizerIntent
 import android.widget.Toast
@@ -27,6 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -109,35 +116,60 @@ private fun call(ctx: Context, number: String) {
     }
 }
 
-/** Ecrã de contactos para o carro: pesquisa por voz, favoritos e botões grandes. */
+/** Chamada recente. */
+data class RecentCall(val number: String, val name: String?, val type: Int, val date: Long)
+
+private fun loadRecents(ctx: Context, contacts: List<Contact>): List<RecentCall> {
+    val byDigits = contacts.flatMap { c -> c.numbers.map { it.number.filter(Char::isDigit).takeLast(9) to c.name } }.toMap()
+    val out = mutableListOf<RecentCall>()
+    val seen = mutableSetOf<String>()
+    val proj = arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE)
+    ctx.contentResolver.query(CallLog.Calls.CONTENT_URI, proj, null, null, CallLog.Calls.DATE + " DESC")?.use { c ->
+        while (c.moveToNext() && out.size < 25) {
+            val num = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+            val key = num.filter(Char::isDigit).takeLast(9)
+            if (!seen.add(key)) continue
+            val name = c.getString(1)?.takeIf { it.isNotBlank() } ?: byDigits[key]
+            out += RecentCall(num, name, c.getInt(2), c.getLong(3))
+        }
+    }
+    return out
+}
+
+private fun has(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+
+/** Ecrã de telefone para o carro: recentes, favoritos, teclado numérico e teclado de letras grandes. */
 @Composable
 fun ContactsScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
-    BackHandler { onClose() }
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
-    }
+    var permTick by remember { mutableIntStateOf(0) }
+    val granted = remember(permTick) { has(ctx, Manifest.permission.READ_CONTACTS) }
+    val logGranted = remember(permTick) { has(ctx, Manifest.permission.READ_CALL_LOG) }
     var all by remember { mutableStateOf<List<Contact>?>(null) }
-    var query by remember { mutableStateOf("") }
+    var recents by remember { mutableStateOf<List<RecentCall>?>(null) }
+    var tab by remember { mutableIntStateOf(0) }
+    var letters by remember { mutableStateOf("") }
+    var digits by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Contact?>(null) }
-    var autoCall by remember { mutableStateOf<Pair<Contact, PhoneNumber>?>(null) }
+    var autoCall by remember { mutableStateOf<Pair<String, PhoneNumber>?>(null) }
 
-    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        granted = r[Manifest.permission.READ_CONTACTS] == true ||
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-    }
+    BackHandler { when { selected != null -> selected = null; autoCall != null -> autoCall = null; else -> onClose() } }
+
+    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permTick++ }
     LaunchedEffect(Unit) {
-        val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
-            .filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALL_LOG)
+            .filter { !has(ctx, it) }
         if (need.isNotEmpty()) perms.launch(need.toTypedArray())
     }
-    LaunchedEffect(granted) {
-        if (granted) all = withContext(Dispatchers.IO) { try { loadContacts(ctx) } catch (_: Exception) { emptyList() } }
+    LaunchedEffect(granted, logGranted) {
+        val c = if (granted) withContext(Dispatchers.IO) { try { loadContacts(ctx) } catch (_: Exception) { emptyList() } } else emptyList()
+        all = c
+        recents = if (logGranted) withContext(Dispatchers.IO) { try { loadRecents(ctx, c) } catch (_: Exception) { emptyList() } } else null
     }
 
     fun choose(c: Contact, fromVoice: Boolean) {
         if (c.numbers.size == 1) {
-            if (fromVoice) { autoCall = c to c.numbers[0]; Speaker.say(ctx, "A ligar a ${c.name}") }
+            if (fromVoice) { autoCall = c.name to c.numbers[0]; Speaker.say(ctx, "A ligar a ${c.name}") }
             else call(ctx, c.numbers[0].number)
         } else {
             selected = c
@@ -148,14 +180,12 @@ fun ContactsScreen(onClose: () -> Unit) {
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val heard = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: return@rememberLauncherForActivityResult
         val list = all ?: return@rememberLauncherForActivityResult
-        // Usa a primeira hipótese de reconhecimento que encontre contactos.
         val hit = heard.firstOrNull { search(list, it).isNotEmpty() } ?: heard.first()
-        query = hit
         val found = search(list, hit)
         when {
             found.isEmpty() -> Speaker.say(ctx, "Não encontrei $hit")
             found.size == 1 -> choose(found[0], fromVoice = true)
-            else -> Speaker.say(ctx, "Encontrei ${found.size} contactos. Escolha no ecrã.")
+            else -> { letters = normalize(hit).uppercase(); tab = 3; Speaker.say(ctx, "Encontrei ${found.size} contactos. Escolha no ecrã.") }
         }
     }
     fun listen() {
@@ -170,18 +200,28 @@ fun ContactsScreen(onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().background(Palette.Asfalto).safeDrawingPadding().padding(16.dp)) {
+        // Topo: voltar, título e microfone
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if (selected != null) selected = null else onClose() }, Modifier.size(56.dp)) {
                 Icon(Icons.Filled.ArrowBack, "Voltar", tint = Palette.Giz, modifier = Modifier.size(30.dp))
             }
-            Text("Telefonar", style = MaterialTheme.typography.headlineMedium)
+            Text("Telefonar", style = MaterialTheme.typography.headlineMedium, color = Palette.Giz, modifier = Modifier.weight(1f))
+            Row(
+                Modifier.clip(RoundedCornerShape(28.dp)).background(Palette.Ambar).clickable { listen() }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("🎤", fontSize = 24.sp)
+                Spacer(Modifier.width(8.dp))
+                Text("Dizer nome", color = Palette.Asfalto, style = MaterialTheme.typography.titleMedium)
+            }
         }
         Spacer(Modifier.height(12.dp))
 
         // Ligação automática depois de uma pesquisa por voz, com 3 segundos para cancelar.
-        autoCall?.let { (c, n) ->
-            var left by remember(c.id) { mutableIntStateOf(3) }
-            LaunchedEffect(c.id) {
+        autoCall?.let { (name, n) ->
+            var left by remember(n.number) { mutableIntStateOf(3) }
+            LaunchedEffect(n.number) {
                 while (left > 0) { delay(1000); left-- }
                 autoCall = null
                 call(ctx, n.number)
@@ -190,7 +230,7 @@ fun ContactsScreen(onClose: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.weight(1f))
                 Text("A ligar a", color = Palette.Nevoa, style = MaterialTheme.typography.titleMedium)
-                Text(c.name, style = MaterialTheme.typography.displaySmall, color = Palette.Giz)
+                Text(name, style = MaterialTheme.typography.displaySmall, color = Palette.Giz)
                 Text("${n.label}  ${n.number}", color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
                 Text("$left", style = MaterialTheme.typography.displayLarge, color = Palette.Ambar)
                 Spacer(Modifier.weight(1f))
@@ -199,18 +239,6 @@ fun ContactsScreen(onClose: () -> Unit) {
                     Box(Modifier.weight(1f)) { CallButton("Ligar já", primary = true) { autoCall = null; call(ctx, n.number) } }
                 }
             }
-            return@Column
-        }
-
-        if (!granted) {
-            Text("Para pesquisar contactos, a app precisa de acesso aos contactos.", color = Palette.Nevoa,
-                style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.height(12.dp))
-            CallButton("Dar acesso aos contactos", primary = true) {
-                perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))
-            }
-            Spacer(Modifier.height(12.dp))
-            CallButton("Abrir o marcador", primary = false) { Nav.openDialer(ctx) }
             return@Column
         }
 
@@ -228,7 +256,7 @@ fun ContactsScreen(onClose: () -> Unit) {
                         Icon(Icons.Filled.Call, null, tint = Palette.Verde, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.width(16.dp))
                         Column {
-                            Text(n.label, style = MaterialTheme.typography.titleLarge)
+                            Text(n.label, style = MaterialTheme.typography.titleLarge, color = Palette.Giz)
                             Text(n.number, color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
@@ -237,57 +265,179 @@ fun ContactsScreen(onClose: () -> Unit) {
             return@Column
         }
 
-        // Botão grande de voz
-        Row(
-            Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Ambar).clickable { listen() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            Text("🎤", fontSize = 34.sp)
-            Spacer(Modifier.width(12.dp))
-            Text("Dizer o nome", color = Palette.Asfalto, style = MaterialTheme.typography.headlineSmall)
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            placeholder = { Text("Ou escreva o nome") },
-            singleLine = true, textStyle = MaterialTheme.typography.titleLarge,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-
-        val list = all
-        if (list == null) {
-            Text("A carregar contactos…", color = Palette.Nevoa)
-        } else {
-            val shown = if (query.isBlank()) list.filter { it.starred }.ifEmpty { list } else search(list, query)
-            if (query.isBlank() && list.any { it.starred }) {
-                Text("Favoritos", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-            }
-            if (shown.isEmpty()) Text("Nenhum contacto com esse nome.", color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(shown.take(60), key = { it.id }) { c ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Painel)
-                            .clickable { choose(c, fromVoice = false) }.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(52.dp).clip(CircleShape).background(Palette.PainelAlto), contentAlignment = Alignment.Center) {
-                            Text(c.name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = Palette.Ambar)
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(c.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (c.numbers.size == 1) c.numbers[0].label else "${c.numbers.size} números",
-                                color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        if (c.starred) Icon(Icons.Filled.Star, null, tint = Palette.Ambar)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Filled.Call, "Ligar", tint = Palette.Verde, modifier = Modifier.size(30.dp))
-                    }
+        // Separadores grandes
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Painel).padding(4.dp)) {
+            listOf("Recentes", "Favoritos", "Teclado", "ABC").forEachIndexed { i, label ->
+                Box(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (tab == i) Palette.Ambar else Color.Transparent).clickable { tab = i },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, color = if (tab == i) Palette.Asfalto else Palette.Giz, style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+
+        if (!granted && tab != 2) {
+            Text("Para ver contactos e chamadas recentes, a app precisa de acesso.", color = Palette.Nevoa,
+                style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(12.dp))
+            CallButton("Dar acesso", primary = true) {
+                perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALL_LOG))
+            }
+            return@Column
+        }
+
+        val list = all
+        when (tab) {
+            0 -> {
+                val r = recents
+                when {
+                    !logGranted -> {
+                        Text("Para mostrar as chamadas recentes, dê acesso ao registo de chamadas.", color = Palette.Nevoa,
+                            style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.height(12.dp))
+                        CallButton("Dar acesso", primary = true) { perms.launch(arrayOf(Manifest.permission.READ_CALL_LOG)) }
+                    }
+                    r == null -> Text("A carregar…", color = Palette.Nevoa)
+                    r.isEmpty() -> Text("Sem chamadas recentes.", color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
+                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(r, key = { it.number + it.date }) { rc -> RecentRow(rc) { call(ctx, rc.number) } }
+                    }
+                }
+            }
+            1 -> {
+                val favs = list.orEmpty().filter { it.starred }
+                if (list == null) Text("A carregar contactos…", color = Palette.Nevoa)
+                else if (favs.isEmpty()) Text("Ainda não tem favoritos. Marque contactos com estrela na app Contactos.",
+                    color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
+                else ContactList(favs) { choose(it, false) }
+            }
+            2 -> Dialpad(digits, onChange = { digits = it }, onCall = { if (digits.isNotBlank()) call(ctx, digits) })
+            else -> {
+                val found = if (letters.isBlank()) emptyList() else search(list.orEmpty(), letters)
+                Box(
+                    Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Painel)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(letters.ifEmpty { "Toque nas letras do nome" },
+                        color = if (letters.isEmpty()) Palette.Nevoa else Palette.Giz,
+                        style = if (letters.isEmpty()) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall)
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    if (letters.isNotBlank() && found.isEmpty())
+                        Text("Nenhum contacto com esse nome.", color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
+                    else ContactList(found.take(30)) { choose(it, false) }
+                }
+                Spacer(Modifier.height(10.dp))
+                LetterPad(onKey = { letters += it }, onDelete = { letters = letters.dropLast(1) }, onClear = { letters = "" })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactList(list: List<Contact>, onClick: (Contact) -> Unit) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(list, key = { it.id }) { c ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Painel)
+                    .clickable { onClick(c) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(c.name)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(c.name, style = MaterialTheme.typography.titleLarge, color = Palette.Giz, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (c.numbers.size == 1) c.numbers[0].label else "${c.numbers.size} números",
+                        color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
+                }
+                Icon(Icons.Filled.Call, "Ligar", tint = Palette.Verde, modifier = Modifier.size(30.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Avatar(name: String) {
+    Box(Modifier.size(52.dp).clip(CircleShape).background(Palette.PainelAlto), contentAlignment = Alignment.Center) {
+        Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = Palette.Ambar)
+    }
+}
+
+@Composable
+private fun RecentRow(rc: RecentCall, onClick: () -> Unit) {
+    val missed = rc.type == CallLog.Calls.MISSED_TYPE || rc.type == CallLog.Calls.REJECTED_TYPE
+    val kind = when (rc.type) {
+        CallLog.Calls.OUTGOING_TYPE -> "Efetuada"
+        CallLog.Calls.INCOMING_TYPE -> "Recebida"
+        else -> if (missed) "Não atendida" else "Chamada"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Painel)
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(rc.name ?: "#")
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(rc.name ?: rc.number, style = MaterialTheme.typography.titleLarge,
+                color = if (missed) Palette.Travao else Palette.Giz, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$kind, ${dayLabel(rc.date / 1000)} ${fmtTime(rc.date / 1000)}", color = Palette.Nevoa,
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        }
+        Icon(Icons.Filled.Call, "Ligar", tint = Palette.Verde, modifier = Modifier.size(30.dp))
+    }
+}
+
+@Composable
+private fun Dialpad(digits: String, onChange: (String) -> Unit, onCall: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Painel).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(digits.ifEmpty { "Número" }, color = if (digits.isEmpty()) Palette.Nevoa else Palette.Giz,
+                fontSize = 34.sp, modifier = Modifier.weight(1f), maxLines = 1)
+            if (digits.isNotEmpty()) Box(
+                Modifier.size(56.dp).clip(CircleShape).clickable { onChange(digits.dropLast(1)) },
+                contentAlignment = Alignment.Center,
+            ) { Text("⌫", fontSize = 30.sp, color = Palette.Giz) }
+        }
+        listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("*", "0", "+")).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { k -> Key(k, 34.sp, Modifier.weight(1f).height(72.dp)) { onChange(digits + k) } }
+            }
+        }
+        CallButton("Ligar", primary = true) { onCall() }
+    }
+}
+
+@Composable
+private fun LetterPad(onKey: (String) -> Unit, onDelete: () -> Unit, onClear: () -> Unit) {
+    val rows = listOf("ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { r ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                r.forEach { ch -> Key(ch.toString(), 26.sp, Modifier.weight(1f).height(58.dp)) { onKey(ch.toString()) } }
+                if (r.length < 6) {
+                    Key("espaço", 18.sp, Modifier.weight(2f).height(58.dp)) { onKey(" ") }
+                    Key("⌫", 26.sp, Modifier.weight(1f).height(58.dp)) { onDelete() }
+                    Key("Limpar", 16.sp, Modifier.weight(1f).height(58.dp)) { onClear() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Key(label: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.PainelAlto).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Text(label, fontSize = size, color = Palette.Giz, maxLines = 1)
     }
 }
 

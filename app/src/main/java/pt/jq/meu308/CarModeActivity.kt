@@ -22,7 +22,14 @@ class CarModeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContent { Meu308Theme { CarModeScreen(onClose = { finish() }) } }
+        setContent {
+            Meu308Theme {
+                // Texto claro por defeito em todo o Modo carro.
+                androidx.compose.material3.Surface(color = Palette.Asfalto, contentColor = Palette.Giz) {
+                    CarModeScreen(onClose = { finish() })
+                }
+            }
+        }
     }
 
     override fun onResume() { super.onResume(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(true) }
