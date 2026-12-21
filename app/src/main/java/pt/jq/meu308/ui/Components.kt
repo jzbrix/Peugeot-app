@@ -40,7 +40,7 @@ import pt.jq.meu308.data.Store
 
 /** O carro: a foto do utilizador, se existir, senão a silhueta. */
 @Composable
-fun CarHero(modifier: Modifier = Modifier) {
+fun CarHero(modifier: Modifier = Modifier, compact: Boolean = false) {
     val version by Store.carPhotoVersion.collectAsState()
     val bitmap = remember(version) {
         val f = Store.carPhotoFile()
@@ -50,11 +50,11 @@ fun CarHero(modifier: Modifier = Modifier) {
         Image(
             bitmap = bitmap, contentDescription = "O meu carro",
             contentScale = ContentScale.Crop,
-            modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)),
+            modifier = (if (compact) modifier else modifier.fillMaxWidth()).aspectRatio(if (compact) 4f / 3f else 16f / 9f).clip(RoundedCornerShape(if (compact) 18.dp else 24.dp)),
         )
     } else {
         Box(
-            modifier.fillMaxWidth().background(
+            if (compact) modifier else modifier.fillMaxWidth().background(
                 Brush.verticalGradient(0f to Palette.Asfalto, 0.75f to Palette.Asfalto, 1f to Palette.Painel)
             ),
             contentAlignment = Alignment.BottomCenter,
@@ -62,7 +62,7 @@ fun CarHero(modifier: Modifier = Modifier) {
             Image(
                 painter = painterResource(R.drawable.car_side),
                 contentDescription = "Silhueta do 308 SW",
-                modifier = Modifier.fillMaxWidth().aspectRatio(2.5f).padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().aspectRatio(2.5f).padding(horizontal = if (compact) 0.dp else 8.dp),
             )
         }
     }
