@@ -81,6 +81,16 @@ object Store {
         return true
     }
 
+    /** Move as datas de todas as viagens guardadas (correção manual). */
+    @Synchronized
+    fun shiftAllTrips(days: Int) {
+        val delta = days * 86400L
+        val list = _trips.value.map { it.copy(startDate = it.startDate + delta, endDate = it.endDate + delta) }
+        _trips.value = list
+        saveTrips(list)
+        log("Datas das viagens movidas ${if (days > 0) "+" else ""}$days dia(s)")
+    }
+
     @Synchronized
     fun deleteAllTrips() {
         _trips.value = emptyList()

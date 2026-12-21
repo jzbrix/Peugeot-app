@@ -331,6 +331,11 @@ private fun SettingsScreen() {
                 .putExtra(Intent.EXTRA_TEXT, Store.exportJson())
             ctx.startActivity(Intent.createChooser(i, "Exportar viagens"))
         }) { Text("Exportar viagens (JSON)") }
+        Text("Corrigir datas das viagens guardadas (se o relógio do carro estava errado):")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ Store.shiftAllTrips(-1) }) { Text("−1 dia") }
+            OutlinedButton({ Store.shiftAllTrips(1) }) { Text("+1 dia") }
+        }
         OutlinedButton({ confirmDelete = true }) { Text("Apagar viagens guardadas no telemóvel") }
         Text("Nota: esta app nunca pede ao carro para apagar as viagens dele.", style = MaterialTheme.typography.bodySmall)
         Text("Versão ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
