@@ -149,7 +149,7 @@ class CarLinkService : Service() {
         var received = 0
 
         while (running) {
-            val n = input.read(buf)
+            val n = try { input.read(buf) } catch (e: IOException) { -1 }
             if (n < 0) break
             for (frame in asm.feed(buf, n)) {
                 Store.status.value = Store.status.value.copy(lastContact = System.currentTimeMillis())
@@ -184,6 +184,8 @@ class CarLinkService : Service() {
                             val isNew = Store.addTrip(t)
                             received++
                             Store.log("← Viagem #${t.number}: ${"%.1f".format(Locale.US, t.distanceKm)} km, ${t.endKm} km totais" + if (isNew) "" else " (repetida)")
+                            Store.log("   consumo=${t.consumption} combustível=${t.fuelLevel}% autonomia=${t.fuelAutonomy} revisão=${t.maintenanceKm}km/${t.maintenanceDays}d fim=${t.endLat},${t.endLon} morada=${t.endAddress}")
+                            Store.log("   bruto=${t.rawHex}")
                             send(out, AltranMessage.tripAck(msg, 0), key, "ACK viagem #${t.number}")
                             if (isNew) notifyTrip(t)
                         }
