@@ -26,5 +26,10 @@ class CarModeActivity : ComponentActivity() {
     }
 
     override fun onResume() { super.onResume(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(true) }
-    override fun onPause() { super.onPause(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(false) }
+    override fun onPause() {
+        super.onPause()
+        // Saiu do Modo carro (X ou voltar): o botão desaparece. Foi para o Waze ou outra app: o botão aparece.
+        if (isFinishing) pt.jq.meu308.bt.CarLinkService.dismissBubble()
+        else pt.jq.meu308.bt.CarLinkService.bubbleHidden(false)
+    }
 }

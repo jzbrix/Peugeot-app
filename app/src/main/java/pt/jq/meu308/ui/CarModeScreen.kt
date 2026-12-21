@@ -73,6 +73,8 @@ fun CarModeScreen(onClose: () -> Unit) {
     val sorted = trips.sortedByDescending { it.endDate }
     val last = sorted.firstOrNull()
     var openKey by remember { mutableStateOf<String?>(null) }
+    var showContacts by remember { mutableStateOf(false) }
+    if (showContacts) { ContactsScreen(onClose = { showContacts = false }); return }
 
     // Destinos recentes: fins de viagem diferentes (≈100 m), sem contar onde o carro está agora.
     val here = last?.endPoint
@@ -110,7 +112,7 @@ fun CarModeScreen(onClose: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BigTile("Música", rememberVectorPainter(Icons.Filled.PlayArrow), Palette.PainelAlto, Palette.Giz) { Nav.openMusic(ctx) }
-            BigTile("Telefonar", rememberVectorPainter(Icons.Filled.Call), Palette.PainelAlto, Palette.Giz) { Nav.openDialer(ctx) }
+            BigTile("Telefonar", rememberVectorPainter(Icons.Filled.Call), Palette.PainelAlto, Palette.Giz) { showContacts = true }
         }
 
         Column(

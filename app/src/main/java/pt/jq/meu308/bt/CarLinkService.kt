@@ -260,6 +260,7 @@ class CarLinkService : Service() {
     // ---------- modo carro ----------
     /** O telemóvel ligou-se ao carro: abre o Modo carro e, se pedido, a navegação. */
     private fun onCarConnected() {
+        bubbleDismissed = false
         showBubble()
         if (Store.carModeAuto) {
             val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -298,8 +299,11 @@ class CarLinkService : Service() {
 
     /** Botão redondo por cima do Waze (e de qualquer app) que abre o Modo carro. Pode ser arrastado. */
     @SL("ClickableViewAccessibility")
+    /** Escondido pelo utilizador até à próxima ligação ao carro. */
+    @Volatile var bubbleDismissed = false
+
     fun showBubble() {
-        if (bubble != null || !Store.bubble || !Settings.canDrawOverlays(this)) return
+        if (bubble != null || bubbleDismissed || !Store.bubble || !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WindowManager::class.java)
         val d = resources.displayMetrics.density
         val size = (60 * d).toInt()
@@ -324,10 +328,10 @@ class CarLinkService : Service() {
             x = Store.bubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - size - (8 * d).toInt())
             y = Store.bubbleY.takeIf { it >= 0 } ?: (dm.heightPixels * 0.35f).toInt()
         }
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var downAt = 0L
         v.setOnTouchListener { _, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; true }
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; downAt = System.currentTimeMillis(); true }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (Math.abs(dx) > 10 * d || Math.abs(dy) > 10 * d) moved = true
@@ -339,7 +343,11 @@ class CarLinkService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) {
+                    if (!moved && System.currentTimeMillis() - downAt > 600) {
+                        // Toque longo: esconde até à próxima ligação ao carro.
+                        dismissBubble()
+                        android.widget.Toast.makeText(this, "Botão escondido até à próxima ligação ao carro", android.widget.Toast.LENGTH_SHORT).show()
+                    } else if (moved) {
                         // Encosta ao lado mais próximo.
                         lp.x = if (lp.x + size / 2 < dm.widthPixels / 2) (8 * d).toInt() else dm.widthPixels - size - (8 * d).toInt()
                         try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
@@ -364,7 +372,12 @@ class CarLinkService : Service() {
     }
 
     /** Esconde o botão enquanto o Modo carro está à frente. */
-    fun setBubbleHidden(hidden: Boolean) { bubble?.visibility = if (hidden) View.GONE else View.VISIBLE }
+    fun setBubbleHidden(hidden: Boolean) {
+        if (!hidden && bubble == null && !bubbleDismissed && Store.status.value.connected) showBubble()
+        bubble?.visibility = if (hidden) View.GONE else View.VISIBLE
+    }
+
+    fun dismissBubble() { bubbleDismissed = true; hideBubble() }
 
     private val simEnd = Runnable { endSimulation() }
 
@@ -466,6 +479,7 @@ class CarLinkService : Service() {
 
         /** Mostra/esconde o botão flutuante (chamado pela UI, na thread principal). */
         fun bubbleHidden(hidden: Boolean) { instance?.setBubbleHidden(hidden) }
+        fun dismissBubble() { instance?.dismissBubble() }
         fun refreshBubble() {
             val s = instance ?: return
             if (Store.bubble && Store.status.value.connected) s.showBubble() else s.hideBubble()
