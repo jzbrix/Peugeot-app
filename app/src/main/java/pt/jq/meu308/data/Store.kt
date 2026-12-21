@@ -187,6 +187,11 @@ object Store {
         get() = prefs.getInt("bubbleY", -1)
         set(v) = prefs.edit().putInt("bubbleY", v).apply()
 
+    /** Voltar à navegação quando termina uma chamada. */
+    var returnToNav: Boolean
+        get() = prefs.getBoolean("returnToNav", true)
+        set(v) = prefs.edit().putBoolean("returnToNav", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()

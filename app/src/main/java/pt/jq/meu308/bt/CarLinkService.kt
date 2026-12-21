@@ -60,7 +60,7 @@ class CarLinkService : Service() {
     @Volatile private var server: BluetoothServerSocket? = null
     @Volatile private var socket: BluetoothSocket? = null
     private var worker: Thread? = null
-    private val handler = Handler(Looper.getMainLooper())
+    internal val handler = Handler(Looper.getMainLooper())
     @Volatile private var idleSince = System.currentTimeMillis()
     @Volatile private var sessionActive = false
 
@@ -119,6 +119,7 @@ class CarLinkService : Service() {
 
     override fun onDestroy() {
         hideBubble()
+        watchCalls(false)
         instance = null
         stopEverything()
         super.onDestroy()
@@ -250,7 +251,7 @@ class CarLinkService : Service() {
             }
         }
         Store.log("Carro desligado ($received viagens recebidas nesta ligação)")
-        handler.post { hideBubble() }
+        handler.post { hideBubble(); watchCalls(false) }
         sessionActive = false
         // Dá uns segundos para o carro voltar a ligar (pode reconectar); depois o idleCheck para o serviço.
         idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
@@ -261,6 +262,8 @@ class CarLinkService : Service() {
     /** O telemóvel ligou-se ao carro: abre o Modo carro e, se pedido, a navegação. */
     private fun onCarConnected() {
         bubbleDismissed = false
+        Nav.navUsed = false
+        watchCalls(true)
         showBubble()
         if (Store.carModeAuto) {
             val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -291,6 +294,57 @@ class CarLinkService : Service() {
                 .build()
             getSystemService(NotificationManager::class.java).notify(4, n)
         } catch (_: SecurityException) {}
+    }
+
+    // ---------- chamadas ----------
+    private var callCb: Any? = null
+    private var lastCallState = android.telephony.TelephonyManager.CALL_STATE_IDLE
+
+    private fun onCallState(state: Int) {
+        val tm = android.telephony.TelephonyManager.CALL_STATE_IDLE
+        inCall = state != tm
+        if (inCall) pt.jq.meu308.msg.Speaker.stop()
+        if (state == tm && lastCallState != tm) {
+            Store.log("Chamada terminada")
+            if (Store.returnToNav && Nav.navUsed && Store.status.value.connected && canOpenFromBackground()) {
+                handler.postDelayed({ Nav.openNavApp(this) }, 1500)
+            }
+        }
+        lastCallState = state
+    }
+
+    /** Segue o estado das chamadas enquanto está ligado ao carro (precisa da permissão "Telefone"). */
+    @Suppress("DEPRECATION")
+    internal fun watchCalls(on: Boolean) {
+        val tm = getSystemService(android.telephony.TelephonyManager::class.java) ?: return
+        try {
+            if (on) {
+                if (callCb != null) return
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
+                lastCallState = android.telephony.TelephonyManager.CALL_STATE_IDLE
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val cb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.CallStateListener {
+                        override fun onCallStateChanged(state: Int) { handler.post { onCallState(state) } }
+                    }
+                    tm.registerTelephonyCallback(mainExecutor, cb)
+                    callCb = cb
+                } else {
+                    val l = object : android.telephony.PhoneStateListener() {
+                        override fun onCallStateChanged(state: Int, phoneNumber: String?) { onCallState(state) }
+                    }
+                    tm.listen(l, android.telephony.PhoneStateListener.LISTEN_CALL_STATE)
+                    callCb = l
+                }
+            } else {
+                val cb = callCb ?: return
+                if (Build.VERSION.SDK_INT >= 31 && cb is android.telephony.TelephonyCallback) tm.unregisterTelephonyCallback(cb)
+                else if (cb is android.telephony.PhoneStateListener) tm.listen(cb, android.telephony.PhoneStateListener.LISTEN_NONE)
+                callCb = null
+                inCall = false
+            }
+        } catch (e: Exception) {
+            Store.log("Chamadas: ${e.message}")
+        }
     }
 
     // ---------- botão flutuante ----------
@@ -403,6 +457,7 @@ class CarLinkService : Service() {
         idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
         Store.status.value = Store.status.value.copy(connected = false, headUnit = null)
         hideBubble()
+        watchCalls(false)
         try { getSystemService(NotificationManager::class.java).cancel(4) } catch (_: Exception) {}
         updateNotification("À espera do carro…")
         Store.log("Simulação: carro desligado")
@@ -476,6 +531,10 @@ class CarLinkService : Service() {
     companion object {
         @Volatile var isRunning = false
         @Volatile var instance: CarLinkService? = null
+        @Volatile var inCall = false
+
+        /** Chamado depois de a permissão "Telefone" ser dada, para começar a seguir as chamadas. */
+        fun refreshCalls() { instance?.let { s -> s.handler.post { if (Store.status.value.connected) s.watchCalls(true) } } }
 
         /** Mostra/esconde o botão flutuante (chamado pela UI, na thread principal). */
         fun bubbleHidden(hidden: Boolean) { instance?.setBubbleHidden(hidden) }

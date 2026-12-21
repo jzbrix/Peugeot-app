@@ -74,6 +74,13 @@ fun CarModeScreen(onClose: () -> Unit) {
     val last = sorted.firstOrNull()
     var openKey by remember { mutableStateOf<String?>(null) }
     var showContacts by remember { mutableStateOf(false) }
+    val phonePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) pt.jq.meu308.bt.CarLinkService.refreshCalls()
+    }
+    LaunchedEffect(Unit) {
+        if (Store.returnToNav && androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_PHONE_STATE)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) phonePerm.launch(android.Manifest.permission.READ_PHONE_STATE)
+    }
     if (showContacts) { ContactsScreen(onClose = { showContacts = false }); return }
 
     // Destinos recentes: fins de viagem diferentes (≈100 m), sem contar onde o carro está agora.

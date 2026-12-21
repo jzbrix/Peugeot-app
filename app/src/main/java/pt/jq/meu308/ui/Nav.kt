@@ -12,6 +12,9 @@ object Nav {
     const val GMAPS = "com.google.android.apps.maps"
 
     val useWaze get() = Store.navApp == "waze"
+
+    /** A navegação foi aberta nesta ligação ao carro (para voltar a ela depois de uma chamada). */
+    @Volatile var navUsed = false
     val appName get() = if (useWaze) "Waze" else "Google Maps"
 
     fun isInstalled(ctx: Context, pkg: String) =
@@ -23,6 +26,7 @@ object Nav {
 
     /** Começa a navegação até um ponto. */
     fun navigateTo(ctx: Context, p: Geo, label: String? = null) {
+        navUsed = true
         if (useWaze) {
             val u = Uri.parse("https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes")
             if (!start(ctx, Intent(Intent.ACTION_VIEW, u).setPackage(WAZE))) start(ctx, Intent(Intent.ACTION_VIEW, u))
@@ -39,6 +43,7 @@ object Nav {
 
     /** Navegar para casa: a Casa da app, ou a Casa guardada no próprio Waze. */
     fun navigateHome(ctx: Context) {
+        navUsed = true
         val h = homeGeo()
         when {
             h != null -> navigateTo(ctx, h, "Casa")
@@ -50,6 +55,7 @@ object Nav {
 
     /** Abre a app de navegação sem destino. */
     fun openNavApp(ctx: Context) {
+        navUsed = true
         val pkg = if (useWaze) WAZE else GMAPS
         val i = ctx.packageManager.getLaunchIntentForPackage(pkg)
         if (i == null || !start(ctx, i)) start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))

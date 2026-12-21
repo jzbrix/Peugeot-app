@@ -175,6 +175,7 @@ object Speaker {
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     fun say(ctx: Context, text: String) {
+        if (pt.jq.meu308.bt.CarLinkService.inCall) return // nunca falar por cima de uma chamada
         val app = ctx.applicationContext
         if (tts == null) {
             tts = TextToSpeech(app) { st ->

@@ -223,6 +223,12 @@ private fun CarModeSettings() {
         if (home.isNotEmpty()) TextButton({ Store.home = ""; home = "" }) { Text("Apagar") }
     }
 
+    var returnNav by remember { mutableStateOf(Store.returnToNav) }
+    SwitchRow("Voltar ao ${if (nav == "waze") "Waze" else "Google Maps"} depois de uma chamada",
+        "Se estava a navegar, a navegação volta a abrir quando a chamada termina. Precisa da permissão \"Telefone\".", returnNav) {
+        returnNav = it; Store.returnToNav = it
+    }
+
     var bubble by remember { mutableStateOf(Store.bubble) }
     SwitchRow("Botão flutuante do Modo carro", "Um botão redondo por cima do Waze (e das outras apps) enquanto está ligado ao carro. Pode arrastá-lo.", bubble) {
         bubble = it; Store.bubble = it; CarLinkService.refreshBubble()
