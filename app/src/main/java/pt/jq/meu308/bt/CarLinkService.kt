@@ -24,6 +24,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import android.provider.Settings
+import android.annotation.SuppressLint as SL
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.ImageView
 import pt.jq.meu308.CarModeActivity
 import pt.jq.meu308.MainActivity
 import pt.jq.meu308.ui.Nav
@@ -76,6 +84,7 @@ class CarLinkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         Store.init(this)
         createChannels()
     }
@@ -109,6 +118,8 @@ class CarLinkService : Service() {
     }
 
     override fun onDestroy() {
+        hideBubble()
+        instance = null
         stopEverything()
         super.onDestroy()
     }
@@ -239,6 +250,7 @@ class CarLinkService : Service() {
             }
         }
         Store.log("Carro desligado ($received viagens recebidas nesta ligação)")
+        handler.post { hideBubble() }
         sessionActive = false
         // Dá uns segundos para o carro voltar a ligar (pode reconectar); depois o idleCheck para o serviço.
         idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
@@ -248,6 +260,7 @@ class CarLinkService : Service() {
     // ---------- modo carro ----------
     /** O telemóvel ligou-se ao carro: abre o Modo carro e, se pedido, a navegação. */
     private fun onCarConnected() {
+        showBubble()
         if (Store.carModeAuto) {
             val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             // O Android só deixa abrir ecrãs a partir de segundo plano com a permissão "sobrepor a outras apps";
@@ -279,6 +292,80 @@ class CarLinkService : Service() {
         } catch (_: SecurityException) {}
     }
 
+    // ---------- botão flutuante ----------
+    private var bubble: View? = null
+    private var bubbleLp: WindowManager.LayoutParams? = null
+
+    /** Botão redondo por cima do Waze (e de qualquer app) que abre o Modo carro. Pode ser arrastado. */
+    @SL("ClickableViewAccessibility")
+    fun showBubble() {
+        if (bubble != null || !Store.bubble || !Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(WindowManager::class.java)
+        val d = resources.displayMetrics.density
+        val size = (60 * d).toInt()
+        val v = ImageView(this).apply {
+            setImageResource(R.drawable.ic_car)
+            setColorFilter(0xFF141C26.toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFF4A73B.toInt())
+                setStroke((3 * d).toInt(), 0xFF141C26.toInt())
+            }
+            val pad = (14 * d).toInt(); setPadding(pad, pad, pad, pad)
+            elevation = 8 * d
+            contentDescription = "Abrir o Modo carro"
+        }
+        val dm = resources.displayMetrics
+        val lp = WindowManager.LayoutParams(
+            size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = Store.bubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - size - (8 * d).toInt())
+            y = Store.bubbleY.takeIf { it >= 0 } ?: (dm.heightPixels * 0.35f).toInt()
+        }
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        v.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (Math.abs(dx) > 10 * d || Math.abs(dy) > 10 * d) moved = true
+                    if (moved) {
+                        lp.x = (startX + dx).toInt().coerceIn(0, dm.widthPixels - size)
+                        lp.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - size)
+                        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        // Encosta ao lado mais próximo.
+                        lp.x = if (lp.x + size / 2 < dm.widthPixels / 2) (8 * d).toInt() else dm.widthPixels - size - (8 * d).toInt()
+                        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                        Store.bubbleX = lp.x; Store.bubbleY = lp.y
+                    } else {
+                        try {
+                            startActivity(Intent(this, CarModeActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        } catch (_: Exception) {}
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        try { wm.addView(v, lp); bubble = v; bubbleLp = lp } catch (e: Exception) { Store.log("Botão flutuante: ${e.message}") }
+    }
+
+    fun hideBubble() {
+        bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        bubble = null
+    }
+
+    /** Esconde o botão enquanto o Modo carro está à frente. */
+    fun setBubbleHidden(hidden: Boolean) { bubble?.visibility = if (hidden) View.GONE else View.VISIBLE }
+
     private val simEnd = Runnable { endSimulation() }
 
     /** Finge que o carro se ligou (para testar o Modo carro em casa). */
@@ -302,6 +389,7 @@ class CarLinkService : Service() {
         sessionActive = false
         idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
         Store.status.value = Store.status.value.copy(connected = false, headUnit = null)
+        hideBubble()
         try { getSystemService(NotificationManager::class.java).cancel(4) } catch (_: Exception) {}
         updateNotification("À espera do carro…")
         Store.log("Simulação: carro desligado")
@@ -374,6 +462,14 @@ class CarLinkService : Service() {
 
     companion object {
         @Volatile var isRunning = false
+        @Volatile var instance: CarLinkService? = null
+
+        /** Mostra/esconde o botão flutuante (chamado pela UI, na thread principal). */
+        fun bubbleHidden(hidden: Boolean) { instance?.setBubbleHidden(hidden) }
+        fun refreshBubble() {
+            val s = instance ?: return
+            if (Store.bubble && Store.status.value.connected) s.showBubble() else s.hideBubble()
+        }
         const val ACTION_STOP = "pt.jq.meu308.STOP"
         private const val NOTIF_ID = 1
         private const val IDLE_TIMEOUT_MS = 120_000L

@@ -169,6 +169,24 @@ object Store {
         get() = prefs.getString("home", "") ?: ""
         set(v) = prefs.edit().putString("home", v).apply()
 
+    /** Ler mensagens novas em voz alta quando ligado ao carro. */
+    var readAloud: Boolean
+        get() = prefs.getBoolean("readAloud", true)
+        set(v) = prefs.edit().putBoolean("readAloud", v).apply()
+
+    /** Botão flutuante do Modo carro por cima das outras apps. */
+    var bubble: Boolean
+        get() = prefs.getBoolean("bubble", true)
+        set(v) = prefs.edit().putBoolean("bubble", v).apply()
+
+    var bubbleX: Int
+        get() = prefs.getInt("bubbleX", -1)
+        set(v) = prefs.edit().putInt("bubbleX", v).apply()
+
+    var bubbleY: Int
+        get() = prefs.getInt("bubbleY", -1)
+        set(v) = prefs.edit().putInt("bubbleY", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()

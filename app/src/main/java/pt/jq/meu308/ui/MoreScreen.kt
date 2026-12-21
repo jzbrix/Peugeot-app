@@ -223,6 +223,30 @@ private fun CarModeSettings() {
         if (home.isNotEmpty()) TextButton({ Store.home = ""; home = "" }) { Text("Apagar") }
     }
 
+    var bubble by remember { mutableStateOf(Store.bubble) }
+    SwitchRow("Botão flutuante do Modo carro", "Um botão redondo por cima do Waze (e das outras apps) enquanto está ligado ao carro. Pode arrastá-lo.", bubble) {
+        bubble = it; Store.bubble = it; CarLinkService.refreshBubble()
+    }
+
+    Text("Mensagens (SMS e WhatsApp)", style = MaterialTheme.typography.bodyLarge)
+    val msgAccess = remember(overlayCheck) { pt.jq.meu308.msg.Messages.hasAccess(ctx) }
+    if (msgAccess) {
+        Text("Acesso às mensagens ativo. As mensagens ficam só em memória e não são guardadas.", color = Palette.Verde, style = MaterialTheme.typography.bodySmall)
+    } else {
+        Text("Para ler e responder no Modo carro, dê à app o \"Acesso a notificações\". Se a opção aparecer bloqueada (\"Definição restrita\"), vá a Definições do Android → Apps → Meu 308 → menu ⋮ → \"Permitir definições restritas\" e tente de novo.",
+            color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Dar acesso") }
+            TextButton({
+                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+            }) { Text("Info da app") }
+        }
+    }
+    var readAloud by remember { mutableStateOf(Store.readAloud) }
+    SwitchRow("Ler mensagens novas em voz alta", "Só quando está ligado ao carro. A música baixa enquanto fala.", readAloud) {
+        readAloud = it; Store.readAloud = it
+    }
+
     val simulating = status.connected && status.headUnit == "Simulação"
     Button({ if (simulating) CarLinkService.endSimulation(ctx) else CarLinkService.simulate(ctx) }) {
         Text(if (simulating) "Terminar simulação" else "Simular ligação ao carro")

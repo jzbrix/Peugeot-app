@@ -20,6 +20,12 @@
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.spotify.music" />
         <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_MUSIC" />
         </intent>
@@ -48,6 +54,16 @@
             android:label="Modo carro"
             android:launchMode="singleTask"
             android:taskAffinity="pt.jq.meu308.carro" />
+
+        <service
+            android:name=".msg.MessageListener"
+            android:exported="true"
+            android:label="Meu 308 — ler mensagens no carro"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".bt.CarLinkService"

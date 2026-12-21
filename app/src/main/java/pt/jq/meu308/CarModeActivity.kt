@@ -24,4 +24,7 @@ class CarModeActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { Meu308Theme { CarModeScreen(onClose = { finish() }) } }
     }
+
+    override fun onResume() { super.onResume(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(true) }
+    override fun onPause() { super.onPause(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(false) }
 }
