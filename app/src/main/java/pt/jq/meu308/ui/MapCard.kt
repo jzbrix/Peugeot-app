@@ -28,19 +28,8 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import android.graphics.Color as AColor
 
-/**
- * Mapa do OpenStreetMap (sem chave) escurecido para combinar com o tema:
- * converte para luminância, inverte e tinge de azul-asfalto.
- * Terra fica escura, água um pouco mais clara, nomes das ruas claros.
- */
-private val DarkFilter = run {
-    fun row(gain: Float, base: Float) = floatArrayOf(
-        -gain * 0.299f, -gain * 0.587f, -gain * 0.114f, 0f, base + gain * 255f,
-    )
-    ColorMatrixColorFilter(ColorMatrix(
-        row(0.80f, 20f) + row(0.90f, 28f) + row(1.0f, 38f) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
-    ))
-}
+/** Mapa do OpenStreetMap a cores, só um pouco menos brilhante para não encandear no tema escuro. */
+private val SoftFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(0.9f, 0.9f, 0.92f, 1f) })
 
 private fun dot(ctx: Context, fill: Int, ring: Int, sizeDp: Int): BitmapDrawable {
     val px = (sizeDp * ctx.resources.displayMetrics.density).toInt()
@@ -58,6 +47,24 @@ private fun dot(ctx: Context, fill: Int, ring: Int, sizeDp: Int): BitmapDrawable
  */
 @Composable
 fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interactive: Boolean = false) {
+    if (hasGoogleMaps) GoogleTripMap(end, modifier, start, interactive)
+    else OsmTripMap(end, modifier, start, interactive)
+}
+
+/** Há chave da Google configurada na compilação? */
+val hasGoogleMaps get() = pt.jq.meu308.BuildConfig.MAPS_API_KEY.isNotBlank()
+
+/** Abre o Google Maps (ou outra app de mapas) com um alfinete no ponto. */
+fun openInMaps(ctx: Context, p: Geo, label: String = "O meu carro") {
+    val uri = android.net.Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(" + android.net.Uri.encode(label) + ")")
+    val google = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+    try { ctx.startActivity(google) } catch (_: Exception) {
+        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
+    }
+}
+
+@Composable
+private fun OsmTripMap(end: Geo, modifier: Modifier, start: Geo?, interactive: Boolean) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val map = remember {
@@ -68,7 +75,7 @@ fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interac
         }
         MapView(ctx).apply {
             setTileSource(TileSourceFactory.MAPNIK)
-            overlayManager.tilesOverlay.setColorFilter(DarkFilter)
+            overlayManager.tilesOverlay.setColorFilter(SoftFilter)
             overlayManager.tilesOverlay.loadingBackgroundColor = AColor.rgb(30, 41, 53)
             overlayManager.tilesOverlay.loadingLineColor = AColor.rgb(30, 41, 53)
             setMultiTouchControls(interactive)

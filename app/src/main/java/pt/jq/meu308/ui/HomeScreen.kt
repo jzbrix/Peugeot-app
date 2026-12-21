@@ -115,9 +115,11 @@ fun HomeScreen(openTrip: (Trip) -> Unit, goMore: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             if (end != null) {
-                Box(Modifier.fillMaxWidth().weight(1f).heightIn(min = 120.dp).clip(RoundedCornerShape(20.dp)).clickable { openTrip(last) }) {
+                Box(Modifier.fillMaxWidth().weight(1f).heightIn(min = 120.dp).clip(RoundedCornerShape(20.dp)).clickable { openInMaps(ctx, end) }) {
                     TripMap(end, Modifier.fillMaxSize())
-                    Text("© OpenStreetMap", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa,
+                    // Camada transparente: tocar em qualquer ponto do mapa abre o Google Maps.
+                    Box(Modifier.matchParentSize().clickable { openInMaps(ctx, end) })
+                    if (!hasGoogleMaps) Text("© OpenStreetMap", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp))
                 }
             } else {
@@ -143,7 +145,4 @@ fun HomeScreen(openTrip: (Trip) -> Unit, goMore: () -> Unit) {
     }
 }
 
-fun navigate(ctx: Context, p: Geo) {
-    val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(O%20meu%20carro)"))
-    try { ctx.startActivity(i) } catch (_: Exception) {}
-}
+fun navigate(ctx: Context, p: Geo) = openInMaps(ctx, p)

@@ -23,6 +23,8 @@ jobs:
       - name: Testes do protocolo
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Compilar
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: gradle --no-daemon :app:assembleRelease
       - name: Preparar APK
         run: cp app/build/outputs/apk/release/app-release.apk Meu308.apk
