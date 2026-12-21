@@ -1,0 +1,271 @@
+package pt.jq.meu308.bt
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import pt.jq.meu308.MainActivity
+import pt.jq.meu308.R
+import pt.jq.meu308.data.Store
+import pt.jq.meu308.protocol.ActivationAck
+import pt.jq.meu308.protocol.Altran
+import pt.jq.meu308.protocol.AltranMessage
+import pt.jq.meu308.protocol.AuthRequest
+import pt.jq.meu308.protocol.FrameAssembler
+import pt.jq.meu308.protocol.MsgType
+import pt.jq.meu308.protocol.Trip
+import pt.jq.meu308.protocol.toHex
+import java.io.IOException
+import java.io.OutputStream
+import java.util.Locale
+
+/**
+ * Serviço em primeiro plano que publica o serviço Bluetooth "SmartApp".
+ * O rádio do carro liga-se a ele depois de o telemóvel emparelhar,
+ * autentica-se e envia as viagens guardadas.
+ */
+class CarLinkService : Service() {
+
+    @Volatile private var running = false
+    @Volatile private var server: BluetoothServerSocket? = null
+    @Volatile private var socket: BluetoothSocket? = null
+    private var worker: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Store.init(this)
+        createChannels()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopEverything()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!hasBtPermission()) {
+            Store.log("Sem permissão Bluetooth — abra a app e conceda a permissão.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
+        ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("À espera do carro…"), type)
+        if (!running) {
+            running = true
+            Store.status.value = Store.status.value.copy(serviceRunning = true)
+            worker = Thread({ serverLoop() }, "SmartAppServer").also { it.start() }
+            Store.log("Serviço iniciado")
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopEverything()
+        super.onDestroy()
+    }
+
+    private fun stopEverything() {
+        running = false
+        try { socket?.close() } catch (_: IOException) {}
+        try { server?.close() } catch (_: IOException) {}
+        worker?.interrupt()
+        Store.status.value = Store.status.value.copy(serviceRunning = false, connected = false)
+        Store.log("Serviço parado")
+    }
+
+    private fun hasBtPermission() = Build.VERSION.SDK_INT < 31 ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    private fun serverLoop() {
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        var waitingLogged = false
+        while (running) {
+            try {
+                if (adapter == null || !adapter.isEnabled) {
+                    if (!waitingLogged) { Store.log("Bluetooth desligado — à espera…"); waitingLogged = true }
+                    Thread.sleep(5000)
+                    continue
+                }
+                waitingLogged = false
+                val ss = adapter.listenUsingRfcommWithServiceRecord(Altran.SERVICE_NAME, Altran.SERVICE_UUID)
+                server = ss
+                Store.log("À escuta (SmartApp). O carro liga-se quando o telemóvel se emparelhar.")
+                val s = ss.accept()
+                try { ss.close() } catch (_: IOException) {}
+                server = null
+                socket = s
+                handleSession(s)
+            } catch (e: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                if (running) {
+                    Store.log("Erro: ${e.javaClass.simpleName}: ${e.message}")
+                    Store.status.value = Store.status.value.copy(lastError = e.message)
+                    try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
+                }
+            } finally {
+                try { socket?.close() } catch (_: IOException) {}
+                socket = null
+                Store.status.value = Store.status.value.copy(connected = false)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleSession(s: BluetoothSocket) {
+        val name = try { s.remoteDevice.name } catch (_: Exception) { null } ?: s.remoteDevice.address
+        Store.log("Carro ligado: $name")
+        Store.status.value = Store.status.value.copy(connected = true, lastContact = System.currentTimeMillis(), lastError = null)
+        updateNotification("Ligado a $name")
+
+        val vin = Store.vin
+        if (vin.length != 17) {
+            Store.log("ATENÇÃO: VIN não configurado (Definições). Só vou registar os dados em bruto.")
+        }
+        val key = if (vin.length == 17) Altran.messageKey(vin) else null
+        val input = s.inputStream
+        val out = s.outputStream
+        val asm = FrameAssembler()
+        val buf = ByteArray(20480)
+        var received = 0
+
+        while (running) {
+            val n = input.read(buf)
+            if (n < 0) break
+            for (frame in asm.feed(buf, n)) {
+                Store.status.value = Store.status.value.copy(lastContact = System.currentTimeMillis())
+                if (key == null) { Store.log("← ${frame.toHex()}"); continue }
+                val msg = try {
+                    AltranMessage.decrypt(frame, key)
+                } catch (e: IllegalArgumentException) {
+                    Store.log("Trama inválida (${e.message}): ${frame.toHex()}")
+                    continue
+                }
+                when (msg.type) {
+                    MsgType.AUTH_REQUEST -> {
+                        val r = AuthRequest.parse(msg.payload)
+                        Store.log("← Autenticação: rádio ${r.headUnit}, ativado=${r.activated}, viagens pendentes=${r.pendingTrips}, posição=${r.recordingPosition}")
+                        Store.status.value = Store.status.value.copy(headUnit = r.headUnit, activated = r.activated, pendingTrips = r.pendingTrips)
+                        send(out, AltranMessage.authResponse(msg, vin), key, "Resposta de autenticação")
+                        Thread.sleep(1500)
+                        // Ativar registo de viagens e posição, SEM apagar viagens.
+                        send(out, AltranMessage.activation(msg.version, activate = true, recordPosition = true, clearTrips = false), key, "Ativação (sem apagar viagens)")
+                    }
+                    MsgType.ACTIVATION_ACK -> {
+                        val a = ActivationAck.parse(msg.payload)
+                        Store.log("← Ativação confirmada: ativado=${a.activated}, viagens no carro=${a.tripCount}")
+                        Store.status.value = Store.status.value.copy(activated = a.activated)
+                    }
+                    MsgType.TRIP -> {
+                        val t = try { Trip.parse(msg.payload) } catch (e: Exception) { null }
+                        if (t == null) {
+                            Store.log("← Viagem ilegível: ${msg.payload.toHex()}")
+                            send(out, AltranMessage.tripAck(msg, 1), key, "ACK viagem (erro de validação)")
+                        } else {
+                            val isNew = Store.addTrip(t)
+                            received++
+                            Store.log("← Viagem #${t.number}: ${"%.1f".format(Locale.US, t.distanceKm)} km, ${t.endKm} km totais" + if (isNew) "" else " (repetida)")
+                            send(out, AltranMessage.tripAck(msg, 0), key, "ACK viagem #${t.number}")
+                            if (isNew) notifyTrip(t)
+                        }
+                    }
+                    MsgType.ERROR_RESPONSE -> Store.log("← ERRO do carro: código ${msg.payload.toHex()}")
+                    else -> Store.log("← Mensagem ${msg.type} (v${msg.version}, seq ${msg.sequence}): ${msg.payload.toHex()}")
+                }
+            }
+        }
+        Store.log("Carro desligado ($received viagens recebidas nesta ligação)")
+        updateNotification("À espera do carro…")
+    }
+
+    private fun send(out: OutputStream, m: AltranMessage, key: ByteArray, label: String) {
+        val bytes = m.encrypt(key)
+        out.write(bytes)
+        out.flush()
+        Store.log("→ $label")
+    }
+
+    // ---------- notificações ----------
+    private fun createChannels() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "Ligação ao carro", NotificationManager.IMPORTANCE_MIN))
+            nm.createNotificationChannel(NotificationChannel(CH_TRIPS, "Novas viagens", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+    }
+
+    private fun openAppIntent() = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun buildNotification(text: String): Notification =
+        NotificationCompat.Builder(this, CH_SERVICE)
+            .setSmallIcon(R.drawable.ic_car)
+            .setContentTitle("Meu 308")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(openAppIntent())
+            .build()
+
+    private fun updateNotification(text: String) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        } catch (_: SecurityException) {}
+    }
+
+    private fun notifyTrip(t: Trip) {
+        try {
+            val n = NotificationCompat.Builder(this, CH_TRIPS)
+                .setSmallIcon(R.drawable.ic_car)
+                .setContentTitle("Nova viagem: ${"%.1f".format(Locale.getDefault(), t.distanceKm)} km")
+                .setContentText("Quilometragem: ${"%.0f".format(Locale.getDefault(), t.endKm)} km")
+                .setAutoCancel(true)
+                .setContentIntent(openAppIntent())
+                .build()
+            getSystemService(NotificationManager::class.java).notify(1000 + (t.number and 0xfff), n)
+        } catch (_: SecurityException) {}
+    }
+
+    companion object {
+        const val ACTION_STOP = "pt.jq.meu308.STOP"
+        private const val NOTIF_ID = 1
+        private const val CH_SERVICE = "servico"
+        private const val CH_TRIPS = "viagens"
+
+        fun start(ctx: Context) {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, CarLinkService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, CarLinkService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}
+
+/** Arranca o serviço quando o telemóvel liga. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            try { CarLinkService.start(context) } catch (_: Exception) {}
+        }
+    }
+}
