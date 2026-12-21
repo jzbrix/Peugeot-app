@@ -70,6 +70,7 @@ class CarLinkService : Service() {
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("À espera do carro…"), type)
         if (!running) {
             running = true
+            isRunning = true
             Store.status.value = Store.status.value.copy(serviceRunning = true)
             worker = Thread({ serverLoop() }, "SmartAppServer").also { it.start() }
             Store.log("Serviço iniciado")
@@ -84,6 +85,7 @@ class CarLinkService : Service() {
 
     private fun stopEverything() {
         running = false
+        isRunning = false
         try { socket?.close() } catch (_: IOException) {}
         try { server?.close() } catch (_: IOException) {}
         worker?.interrupt()
@@ -193,6 +195,7 @@ class CarLinkService : Service() {
                             Store.log("   bruto=${t.rawHex}")
                             send(out, AltranMessage.tripAck(msg, 0), key, "ACK viagem #${t.number}")
                             if (isNew) notifyTrip(t)
+                            if (isNew) Store.lastDetectedRefuel?.let { notifyRefuel(it.liters) }
                         }
                     }
                     MsgType.ERROR_RESPONSE -> Store.log("← ERRO do carro: código ${msg.payload.toHex()}")
@@ -252,7 +255,24 @@ class CarLinkService : Service() {
         } catch (_: SecurityException) {}
     }
 
+    private fun notifyRefuel(liters: Double) {
+        try {
+            val i = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "fuel")
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val pi = PendingIntent.getActivity(this, 2, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(this, CH_TRIPS)
+                .setSmallIcon(R.drawable.ic_fuel)
+                .setContentTitle("Abasteceu cerca de ${"%.0f".format(Locale.getDefault(), liters)} L")
+                .setContentText("Toque para atualizar o preço do gasóleo.")
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(3, n)
+        } catch (_: SecurityException) {}
+    }
+
     companion object {
+        @Volatile var isRunning = false
         const val ACTION_STOP = "pt.jq.meu308.STOP"
         private const val NOTIF_ID = 1
         private const val CH_SERVICE = "servico"
@@ -265,6 +285,14 @@ class CarLinkService : Service() {
         fun stop(ctx: Context) {
             ctx.startService(Intent(ctx, CarLinkService::class.java).setAction(ACTION_STOP))
         }
+    }
+}
+
+/** Arranca o serviço quando o Bluetooth liga ou o telemóvel se liga a um dispositivo (o carro). */
+class BluetoothConnectReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (CarLinkService.isRunning) return
+        try { CarLinkService.start(context) } catch (_: Exception) {}
     }
 }
 

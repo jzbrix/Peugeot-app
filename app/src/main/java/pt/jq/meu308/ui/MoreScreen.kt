@@ -1,0 +1,145 @@
+package pt.jq.meu308.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import pt.jq.meu308.BuildConfig
+import pt.jq.meu308.bt.CarLinkService
+import pt.jq.meu308.data.Store
+import java.io.ByteArrayOutputStream
+
+private fun readPhoto(ctx: Context, uri: Uri): ByteArray? = try {
+    val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: null
+    bmp?.let {
+        val scale = 1600f / maxOf(it.width, it.height)
+        val b = if (scale < 1f) Bitmap.createScaledBitmap(it, (it.width * scale).toInt(), (it.height * scale).toInt(), true) else it
+        ByteArrayOutputStream().also { o -> b.compress(Bitmap.CompressFormat.JPEG, 88, o) }.toByteArray()
+    }
+} catch (e: Exception) { null }
+
+@SuppressLint("BatteryLife")
+@Composable
+fun MoreScreen() {
+    val ctx = LocalContext.current
+    var vin by remember { mutableStateOf(Store.vin) }
+    var saved by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val photoVersion by Store.carPhotoVersion.collectAsState()
+    val hasPhoto = remember(photoVersion) { Store.carPhotoFile().exists() }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { readPhoto(ctx, it)?.let { bytes -> Store.setCarPhoto(bytes) } }
+    }
+    val log by Store.log.collectAsState()
+
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SectionTitle("Definições")
+
+        Text("Imagem do carro", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                Text(if (hasPhoto) "Trocar foto" else "Usar uma foto minha")
+            }
+            if (hasPhoto) OutlinedButton({ Store.setCarPhoto(null) }) { Text("Voltar à silhueta") }
+        }
+
+        HorizontalDivider(color = Palette.PainelAlto)
+        Text("VIN do carro", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = vin,
+            onValueChange = { vin = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(17); saved = false },
+            supportingText = { Text("${vin.length}/17 caracteres. Está no Documento Único (campo E) e na base do para-brisas.") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button({ Store.vin = vin; saved = true; CarLinkService.stop(ctx); CarLinkService.start(ctx) }, enabled = vin.length == 17) {
+            Text(if (saved) "VIN guardado" else "Guardar VIN")
+        }
+
+        HorizontalDivider(color = Palette.PainelAlto)
+        Text("Funcionamento em segundo plano", style = MaterialTheme.typography.titleMedium)
+        Text("Para receber as viagens com a app fechada, desative a otimização de bateria para esta app.",
+            color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
+        val ignoring = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+        Button({
+            ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+        }, enabled = !ignoring) { Text(if (ignoring) "Otimização de bateria desativada" else "Desativar otimização de bateria") }
+
+        HorizontalDivider(color = Palette.PainelAlto)
+        Text("Viagens guardadas", style = MaterialTheme.typography.titleMedium)
+        Button({
+            val i = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_TEXT, Store.exportJson())
+            ctx.startActivity(Intent.createChooser(i, "Exportar viagens"))
+        }) { Text("Exportar viagens") }
+        Text("Se o relógio do carro estava errado, pode mover as datas de todas as viagens:",
+            color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ Store.shiftAllTrips(-1) }) { Text("Menos 1 dia") }
+            OutlinedButton({ Store.shiftAllTrips(1) }) { Text("Mais 1 dia") }
+        }
+        OutlinedButton({ confirmDelete = true }) { Text("Apagar viagens do telemóvel") }
+        Text("A app nunca pede ao carro para apagar as viagens dele.", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa)
+
+        HorizontalDivider(color = Palette.PainelAlto)
+        Text("Registo da ligação", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({
+                val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log.joinToString("\n"))
+                ctx.startActivity(Intent.createChooser(i, "Partilhar registo"))
+            }) { Text("Partilhar registo") }
+            OutlinedButton({ Store.clearLog() }) { Text("Limpar") }
+        }
+        Text(
+            log.takeLast(60).joinToString("\n").ifEmpty { "Sem entradas." },
+            fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp, color = Palette.Nevoa,
+        )
+        Text("Versão ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa)
+        Spacer(Modifier.height(12.dp))
+    }
+
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        confirmButton = { TextButton({ Store.deleteAllTrips(); confirmDelete = false }) { Text("Apagar viagens") } },
+        dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancelar") } },
+        title = { Text("Apagar as viagens do telemóvel?") },
+        text = { Text("As viagens guardadas nesta app são apagadas. O carro não é afetado.") },
+    )
+}

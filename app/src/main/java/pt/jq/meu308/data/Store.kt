@@ -22,6 +22,15 @@ data class CarStatus(
     val lastError: String? = null,
 )
 
+/** Preço do combustível a partir de uma data (segundos). */
+data class FuelPrice(val since: Long, val eurPerLiter: Double)
+
+/** Abastecimento detetado pela subida do nível de combustível entre viagens. */
+data class Refuel(val date: Long, val fromPct: Int, val toPct: Int, val liters: Double)
+
+/** Litros gastos numa viagem (o carro envia microlitros). */
+val Trip.liters: Double get() = consumption / 1_000_000.0
+
 /** Guarda viagens, registo e definições no armazenamento interno da app. */
 object Store {
     private lateinit var dir: File
@@ -35,11 +44,24 @@ object Store {
 
     val status = MutableStateFlow(CarStatus())
 
+    private val _prices = MutableStateFlow<List<FuelPrice>>(emptyList())
+    val prices: StateFlow<List<FuelPrice>> = _prices
+
+    private val _refuels = MutableStateFlow<List<Refuel>>(emptyList())
+    val refuels: StateFlow<List<Refuel>> = _refuels
+
+    /** Muda quando a foto do carro é alterada (para a UI recarregar). */
+    val carPhotoVersion = MutableStateFlow(0)
+
     fun init(ctx: Context) {
         if (::dir.isInitialized) return
         appCtx = ctx.applicationContext
         dir = appCtx.filesDir
         _trips.value = loadTrips()
+        _prices.value = loadArray("precos.json") { FuelPrice(it.getLong("since"), it.getDouble("eur")) }.sortedBy { it.since }
+        _refuels.value = loadArray("abastecimentos.json") {
+            Refuel(it.getLong("date"), it.getInt("from"), it.getInt("to"), it.getDouble("liters"))
+        }.sortedByDescending { it.date }
         val lf = File(dir, "registo.txt")
         if (lf.exists()) _log.value = lf.readLines().takeLast(500)
     }
@@ -50,6 +72,71 @@ object Store {
     var vin: String
         get() = prefs.getString("vin", "") ?: ""
         set(v) = prefs.edit().putString("vin", v.trim().uppercase()).apply()
+
+    var tankLiters: Int
+        get() = prefs.getInt("tank", 53)
+        set(v) = prefs.edit().putInt("tank", v).apply()
+
+    // ---------- combustível ----------
+    fun priceAt(sec: Long): Double? =
+        _prices.value.lastOrNull { it.since <= sec }?.eurPerLiter ?: _prices.value.firstOrNull()?.eurPerLiter
+
+    fun costOf(t: Trip): Double? = priceAt(t.endDate)?.let { it * t.liters }
+
+    @Synchronized
+    fun setPrice(eur: Double, since: Long = System.currentTimeMillis() / 1000) {
+        val list = (_prices.value.filter { it.since != since } + FuelPrice(since, eur)).sortedBy { it.since }
+        _prices.value = list
+        saveArray("precos.json", list) { JSONObject().put("since", it.since).put("eur", it.eurPerLiter) }
+        log("Preço do combustível: %.3f €/L".format(Locale.US, eur))
+    }
+
+    @Synchronized
+    fun deleteRefuel(r: Refuel) {
+        val list = _refuels.value - r
+        _refuels.value = list
+        saveRefuels(list)
+    }
+
+    private fun saveRefuels(list: List<Refuel>) = saveArray("abastecimentos.json", list) {
+        JSONObject().put("date", it.date).put("from", it.fromPct).put("to", it.toPct).put("liters", it.liters)
+    }
+
+    /** Se o nível subiu em relação à viagem anterior, regista um abastecimento. */
+    private fun detectRefuel(list: List<Trip>, t: Trip): Refuel? {
+        val prev = list.filter { it.endDate <= t.startDate && it !== t }.maxByOrNull { it.endDate } ?: return null
+        val rise = t.fuelLevel - prev.fuelLevel
+        if (rise < 8 || t.fuelLevel > 100) return null
+        if (_refuels.value.any { it.date in prev.endDate..t.startDate }) return null
+        val r = Refuel(t.startDate, prev.fuelLevel, t.fuelLevel, rise / 100.0 * tankLiters)
+        val l = (_refuels.value + r).sortedByDescending { it.date }
+        _refuels.value = l
+        saveRefuels(l)
+        log("Abastecimento detetado: ${prev.fuelLevel}% → ${t.fuelLevel}% (~%.0f L)".format(Locale.US, r.liters))
+        return r
+    }
+
+    /** Último abastecimento detetado nesta sessão (para notificar). */
+    var lastDetectedRefuel: Refuel? = null
+        private set
+
+    // ---------- foto do carro ----------
+    fun carPhotoFile() = File(dir, "carro.jpg")
+
+    fun setCarPhoto(bytes: ByteArray?) {
+        if (bytes == null) carPhotoFile().delete() else carPhotoFile().writeBytes(bytes)
+        carPhotoVersion.value++
+    }
+
+    private fun <T> loadArray(name: String, f: (JSONObject) -> T): List<T> = try {
+        val file = File(dir, name)
+        if (!file.exists()) emptyList() else JSONArray(file.readText()).let { a -> (0 until a.length()).map { f(a.getJSONObject(it)) } }
+    } catch (e: Exception) { emptyList() }
+
+    private fun <T> saveArray(name: String, list: List<T>, f: (T) -> JSONObject) {
+        val a = JSONArray(); list.forEach { a.put(f(it)) }
+        val tmp = File(dir, "$name.tmp"); tmp.writeText(a.toString()); tmp.renameTo(File(dir, name))
+    }
 
     /** Diferença (em dias) entre o relógio do carro e o do telemóvel. */
     var dayOffset: Int
@@ -78,6 +165,7 @@ object Store {
         val list = (cur + t).sortedByDescending { it.startDate }
         _trips.value = list
         saveTrips(list)
+        lastDetectedRefuel = detectRefuel(list, t)
         return true
     }
 
