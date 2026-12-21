@@ -101,7 +101,7 @@ fun HomeScreen(openTrip: (Trip) -> Unit, goMore: () -> Unit) {
                 prettyAddress(last.endAddress)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(20.dp))) {
                     TripMap(end, Modifier.fillMaxWidth().height(220.dp))
-                    Text("© OpenStreetMap © CARTO", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa,
+                    Text("© OpenStreetMap", style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

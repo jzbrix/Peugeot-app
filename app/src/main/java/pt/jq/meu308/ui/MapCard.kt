@@ -3,6 +3,8 @@ package pt.jq.meu308.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
@@ -10,13 +12,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -25,16 +28,19 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import android.graphics.Color as AColor
 
-/** Mapa escuro (OpenStreetMap / CARTO) que combina com o tema. */
-private val DarkTiles = XYTileSource(
-    "CartoDark", 1, 19, 256, ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-    ),
-    "© OpenStreetMap © CARTO",
-)
+/**
+ * Mapa do OpenStreetMap (sem chave) escurecido para combinar com o tema:
+ * converte para luminância, inverte e tinge de azul-asfalto.
+ * Terra fica escura, água um pouco mais clara, nomes das ruas claros.
+ */
+private val DarkFilter = run {
+    fun row(gain: Float, base: Float) = floatArrayOf(
+        -gain * 0.299f, -gain * 0.587f, -gain * 0.114f, 0f, base + gain * 255f,
+    )
+    ColorMatrixColorFilter(ColorMatrix(
+        row(0.80f, 20f) + row(0.90f, 28f) + row(1.0f, 38f) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
+    ))
+}
 
 private fun dot(ctx: Context, fill: Int, ring: Int, sizeDp: Int): BitmapDrawable {
     val px = (sizeDp * ctx.resources.displayMetrics.density).toInt()
@@ -56,12 +62,15 @@ fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interac
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val map = remember {
         Configuration.getInstance().apply {
-            userAgentValue = ctx.packageName
+            userAgentValue = "Meu308/1.0 (Android; uso pessoal)"
             osmdroidBasePath = ctx.filesDir
             osmdroidTileCache = java.io.File(ctx.cacheDir, "tiles")
         }
         MapView(ctx).apply {
-            setTileSource(DarkTiles)
+            setTileSource(TileSourceFactory.MAPNIK)
+            overlayManager.tilesOverlay.setColorFilter(DarkFilter)
+            overlayManager.tilesOverlay.loadingBackgroundColor = AColor.rgb(30, 41, 53)
+            overlayManager.tilesOverlay.loadingLineColor = AColor.rgb(30, 41, 53)
             setMultiTouchControls(interactive)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             isTilesScaledToDpi = true
@@ -80,7 +89,7 @@ fun TripMap(end: Geo, modifier: Modifier = Modifier, start: Geo? = null, interac
         map.onResume()
         onDispose { lifecycle.removeObserver(obs); map.onPause(); map.onDetach() }
     }
-    AndroidView(factory = { map }, modifier = modifier, update = { m ->
+    AndroidView(factory = { map }, modifier = modifier.clipToBounds(), update = { m ->
         m.overlays.clear()
         val endP = GeoPoint(end.lat, end.lon)
         if (start != null) {

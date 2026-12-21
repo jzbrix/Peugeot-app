@@ -180,6 +180,13 @@ object Store {
     }
 
     @Synchronized
+    fun deleteTrip(t: Trip) {
+        val list = _trips.value.filterNot { it.number == t.number && it.startDate == t.startDate }
+        _trips.value = list
+        saveTrips(list)
+    }
+
+    @Synchronized
     fun deleteAllTrips() {
         _trips.value = emptyList()
         saveTrips(emptyList())

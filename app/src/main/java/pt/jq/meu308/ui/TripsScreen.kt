@@ -24,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,9 +137,18 @@ fun TripDetail(t: Trip, onBack: () -> Unit) {
     val start = t.startPoint(all)
     val end = t.endPoint
     var showRaw by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Palette.Asfalto).verticalScroll(rememberScrollState())) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        confirmButton = { TextButton({ Store.deleteTrip(t); confirmDelete = false; onBack() }) { Text("Apagar viagem") } },
+        dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancelar") } },
+        title = { Text("Apagar esta viagem?") },
+        text = { Text("Sai da lista e das estatísticas. O carro não é afetado.") },
+    )
+    Surface(Modifier.fillMaxSize(), color = Palette.Asfalto, contentColor = Palette.Giz) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Box {
-            if (end != null) TripMap(end, Modifier.fillMaxWidth().height(340.dp), start = start, interactive = true)
+            if (end != null) TripMap(end, Modifier.fillMaxWidth().height(340.dp).clipToBounds(), start = start, interactive = true)
             else Box(Modifier.fillMaxWidth().height(120.dp).background(Palette.Painel))
             IconButton(onBack, Modifier.statusBarsPadding().padding(8.dp).clip(CircleShape).background(Palette.Asfalto)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Voltar", tint = Palette.Giz)
@@ -173,6 +185,8 @@ fun TripDetail(t: Trip, onBack: () -> Unit) {
             if (end != null) TextButton({ navigate(ctx, end) }) { Text("Abrir no Google Maps") }
             TextButton({ showRaw = !showRaw }) { Text(if (showRaw) "Esconder dados técnicos" else "Ver dados técnicos") }
             if (showRaw) Text("Viagem #${t.number}\n${t.rawHex}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Palette.Nevoa)
+            TextButton({ confirmDelete = true }) { Text("Apagar esta viagem", color = Palette.Travao) }
         }
+    }
     }
 }
