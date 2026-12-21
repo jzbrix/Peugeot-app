@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -102,6 +104,24 @@ fun MoreScreen() {
         Button({
             ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
         }, enabled = !ignoring) { Text(if (ignoring) "Otimização de bateria desativada" else "Desativar otimização de bateria") }
+
+        var alwaysOn by remember { mutableStateOf(Store.alwaysOn) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Manter sempre à escuta", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (alwaysOn) "A notificação \"À espera do carro\" fica sempre visível."
+                    else "A app só acorda quando o telemóvel se liga ao carro. A notificação desaparece quando o carro se desliga.",
+                    color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(alwaysOn, {
+                alwaysOn = it
+                Store.alwaysOn = it
+                if (it) CarLinkService.start(ctx)
+                else if (!Store.status.value.connected) CarLinkService.stop(ctx)
+            })
+        }
 
         HorizontalDivider(color = Palette.PainelAlto)
         Text("Viagens guardadas", style = MaterialTheme.typography.titleMedium)

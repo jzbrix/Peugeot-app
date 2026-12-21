@@ -139,6 +139,16 @@ object Store {
     }
 
     /** Diferença (em dias) entre o relógio do carro e o do telemóvel. */
+    /** Endereço Bluetooth do rádio do carro (aprendido na primeira ligação). */
+    var carAddress: String
+        get() = prefs.getString("carAddress", "") ?: ""
+        set(v) = prefs.edit().putString("carAddress", v).apply()
+
+    /** Manter o serviço sempre à escuta (notificação permanente). */
+    var alwaysOn: Boolean
+        get() = prefs.getBoolean("alwaysOn", false)
+        set(v) = prefs.edit().putBoolean("alwaysOn", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()

@@ -15,8 +15,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.bluetooth.BluetoothDevice
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -46,6 +49,25 @@ class CarLinkService : Service() {
     @Volatile private var server: BluetoothServerSocket? = null
     @Volatile private var socket: BluetoothSocket? = null
     private var worker: Thread? = null
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var idleSince = System.currentTimeMillis()
+    @Volatile private var sessionActive = false
+
+    /** Sem a opção "sempre à escuta", para o serviço quando o carro não está ligado há algum tempo. */
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val idle = System.currentTimeMillis() - idleSince
+            if (!Store.alwaysOn && !sessionActive && idle > IDLE_TIMEOUT_MS) {
+                Store.log("Carro não ligado — serviço em pausa até nova ligação Bluetooth")
+                stopEverything()
+                ServiceCompat.stopForeground(this@CarLinkService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            } else {
+                handler.postDelayed(this, 15_000)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,6 +88,7 @@ class CarLinkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        idleSince = System.currentTimeMillis()
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("À espera do carro…"), type)
         if (!running) {
@@ -74,6 +97,8 @@ class CarLinkService : Service() {
             Store.status.value = Store.status.value.copy(serviceRunning = true)
             worker = Thread({ serverLoop() }, "SmartAppServer").also { it.start() }
             Store.log("Serviço iniciado")
+            handler.removeCallbacks(idleCheck)
+            handler.postDelayed(idleCheck, 15_000)
         }
         return START_STICKY
     }
@@ -84,6 +109,8 @@ class CarLinkService : Service() {
     }
 
     private fun stopEverything() {
+        handler.removeCallbacks(idleCheck)
+        if (!running) return
         running = false
         isRunning = false
         try { socket?.close() } catch (_: IOException) {}
@@ -136,6 +163,8 @@ class CarLinkService : Service() {
     private fun handleSession(s: BluetoothSocket) {
         val name = try { s.remoteDevice.name } catch (_: Exception) { null } ?: s.remoteDevice.address
         Store.log("Carro ligado: $name")
+        sessionActive = true
+        try { if (Store.carAddress.isEmpty()) Store.carAddress = s.remoteDevice.address } catch (_: Exception) {}
         Store.status.value = Store.status.value.copy(connected = true, lastContact = System.currentTimeMillis(), lastError = null)
         updateNotification("Ligado a $name")
 
@@ -204,6 +233,9 @@ class CarLinkService : Service() {
             }
         }
         Store.log("Carro desligado ($received viagens recebidas nesta ligação)")
+        sessionActive = false
+        // Dá uns segundos para o carro voltar a ligar (pode reconectar); depois o idleCheck para o serviço.
+        idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
         updateNotification("À espera do carro…")
     }
 
@@ -275,6 +307,7 @@ class CarLinkService : Service() {
         @Volatile var isRunning = false
         const val ACTION_STOP = "pt.jq.meu308.STOP"
         private const val NOTIF_ID = 1
+        private const val IDLE_TIMEOUT_MS = 120_000L
         private const val CH_SERVICE = "servico"
         private const val CH_TRIPS = "viagens"
 
@@ -292,6 +325,15 @@ class CarLinkService : Service() {
 class BluetoothConnectReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (CarLinkService.isRunning) return
+        Store.init(context)
+        if (!Store.alwaysOn) {
+            // Só arranca quando liga um dispositivo Bluetooth — e, se já conhecemos o carro, só o carro.
+            if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+            @Suppress("DEPRECATION")
+            val dev: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            val known = Store.carAddress
+            if (known.isNotEmpty() && dev != null && !dev.address.equals(known, ignoreCase = true)) return
+        }
         try { CarLinkService.start(context) } catch (_: Exception) {}
     }
 }
@@ -300,6 +342,8 @@ class BluetoothConnectReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            Store.init(context)
+            if (!Store.alwaysOn) return
             try { CarLinkService.start(context) } catch (_: Exception) {}
         }
     }
