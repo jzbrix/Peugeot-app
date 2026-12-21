@@ -181,7 +181,12 @@ class CarLinkService : Service() {
                             Store.log("← Viagem ilegível: ${msg.payload.toHex()}")
                             send(out, AltranMessage.tripAck(msg, 1), key, "ACK viagem (erro de validação)")
                         } else {
-                            val isNew = Store.addTrip(t)
+                            // Viagem recebida no momento em que acaba: aprende o erro de dias do relógio do carro.
+                            val diff = System.currentTimeMillis() / 1000 - t.endDate
+                            val days = Math.round(diff / 86400.0).toInt()
+                            if (Math.abs(diff - days * 86400L) < 900) Store.learnDayOffset(days)
+                            val off = Store.dayOffset * 86400L
+                            val isNew = Store.addTrip(t.copy(startDate = t.startDate + off, endDate = t.endDate + off))
                             received++
                             Store.log("← Viagem #${t.number}: ${"%.1f".format(Locale.US, t.distanceKm)} km, ${t.endKm} km totais" + if (isNew) "" else " (repetida)")
                             Store.log("   consumo=${t.consumption} combustível=${t.fuelLevel}% autonomia=${t.fuelAutonomy} revisão=${t.maintenanceKm}km/${t.maintenanceDays}d fim=${t.endLat},${t.endLon} morada=${t.endAddress}")

@@ -51,6 +51,24 @@ object Store {
         get() = prefs.getString("vin", "") ?: ""
         set(v) = prefs.edit().putString("vin", v.trim().uppercase()).apply()
 
+    /** Diferença (em dias) entre o relógio do carro e o do telemóvel. */
+    var dayOffset: Int
+        get() = prefs.getInt("dayOffset", 0)
+        set(v) = prefs.edit().putInt("dayOffset", v).apply()
+
+    /** Aprende a diferença de dias e corrige as viagens já guardadas. */
+    @Synchronized
+    fun learnDayOffset(days: Int) {
+        val old = dayOffset
+        if (days == old) return
+        dayOffset = days
+        val delta = (days - old) * 86400L
+        val list = _trips.value.map { it.copy(startDate = it.startDate + delta, endDate = it.endDate + delta) }
+        _trips.value = list
+        saveTrips(list)
+        log("Relógio do carro com $days dia(s) de diferença — datas corrigidas")
+    }
+
     // ---------- viagens ----------
     @Synchronized
     fun addTrip(t: Trip): Boolean {
