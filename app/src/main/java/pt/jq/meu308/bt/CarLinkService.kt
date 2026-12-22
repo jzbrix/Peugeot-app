@@ -114,7 +114,8 @@ class CarLinkService : Service() {
             handler.postDelayed(idleCheck, 15_000)
         }
         if (intent?.action == ACTION_SIMULATE) startSimulation()
-        return START_STICKY
+        if (intent == null) Store.log("Serviço reiniciado pelo Android")
+        return if (Store.alwaysOn) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -572,6 +573,7 @@ class CarLinkService : Service() {
 
 /** Arranca o serviço quando o Bluetooth liga ou o telemóvel se liga a um dispositivo (o carro). */
 class BluetoothConnectReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent) {
         if (CarLinkService.isRunning) return
         Store.init(context)
@@ -579,11 +581,28 @@ class BluetoothConnectReceiver : BroadcastReceiver() {
             // Só arranca quando liga um dispositivo Bluetooth — e, se já conhecemos o carro, só o carro.
             if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
             @Suppress("DEPRECATION")
-            val dev: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            val dev: BluetoothDevice = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) ?: return
+            val name = try { dev.name } catch (_: Exception) { null } ?: "?"
             val known = Store.carAddress
-            if (known.isNotEmpty() && dev != null && !dev.address.equals(known, ignoreCase = true)) return
+            if (known.isNotEmpty()) {
+                if (!dev.address.equals(known, ignoreCase = true)) return
+            } else if (!looksLikeCar(dev, name)) {
+                Store.log("Bluetooth: $name ligou-se, não parece o carro — ignorado")
+                return
+            }
+            Store.log("Bluetooth: $name ligou-se — a acordar a app")
         }
         try { CarLinkService.start(context) } catch (_: Exception) {}
+    }
+
+    /** Antes de conhecer o carro: só rádios de carro / mãos-livres, ou nomes como "Peugeot". */
+    @SuppressLint("MissingPermission")
+    private fun looksLikeCar(dev: BluetoothDevice, name: String): Boolean {
+        val n = name.lowercase()
+        if (listOf("peugeot", "308", "smeg", "psa", "my car", "mycar").any { it in n }) return true
+        val cls = try { dev.bluetoothClass } catch (_: Exception) { null } ?: return false
+        return cls.deviceClass == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO ||
+            cls.deviceClass == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE
     }
 }
 
