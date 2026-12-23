@@ -229,6 +229,20 @@ private fun CarModeSettings() {
         returnNav = it; Store.returnToNav = it
     }
 
+    var vol by remember { mutableStateOf(Store.speakerVolume) }
+    SwitchRow("Subir o volume da coluna do telemóvel ao ligar ao carro",
+        "Para o Waze a falar pela coluna do telemóvel. Só sobe, nunca baixa.", vol > 0) {
+        vol = if (it) 80 else 0; Store.speakerVolume = vol
+    }
+    if (vol > 0) {
+        Text("Volume: $vol%", style = MaterialTheme.typography.bodyMedium)
+        androidx.compose.material3.Slider(
+            value = vol.toFloat(), onValueChange = { vol = (it / 5).toInt() * 5 },
+            onValueChangeFinished = { Store.speakerVolume = vol.coerceAtLeast(5) },
+            valueRange = 5f..100f,
+        )
+    }
+
     var bubble by remember { mutableStateOf(Store.bubble) }
     SwitchRow("Botão flutuante do Modo carro", "Um botão redondo por cima do Waze (e das outras apps) enquanto está ligado ao carro. Pode arrastá-lo.", bubble) {
         bubble = it; Store.bubble = it; CarLinkService.refreshBubble()

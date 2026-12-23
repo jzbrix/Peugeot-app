@@ -575,8 +575,15 @@ class CarLinkService : Service() {
 class BluetoothConnectReceiver : BroadcastReceiver() {
     @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent) {
-        if (CarLinkService.isRunning) return
         Store.init(context)
+        if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED) {
+            @Suppress("DEPRECATION")
+            val d: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            val nm = try { d?.name } catch (_: Exception) { null } ?: "?"
+            val isCar = d != null && (if (Store.carAddress.isNotEmpty()) d.address.equals(Store.carAddress, ignoreCase = true) else looksLikeCar(d, nm))
+            if (isCar) setSpeakerVolume(context)
+        }
+        if (CarLinkService.isRunning) return
         if (!Store.alwaysOn) {
             // Só arranca quando liga um dispositivo Bluetooth — e, se já conhecemos o carro, só o carro.
             if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
@@ -593,6 +600,28 @@ class BluetoothConnectReceiver : BroadcastReceiver() {
             Store.log("Bluetooth: $name ligou-se — a acordar a app")
         }
         try { CarLinkService.start(context) } catch (_: Exception) {}
+    }
+
+    /**
+     * O Bluetooth do carro liga-se um pouco antes de o som passar para o carro. Nesse instante a saída
+     * ativa ainda é a coluna do telemóvel: ajusta-se o volume dela (usado pelo Waze "pela coluna do telemóvel").
+     */
+    private fun setSpeakerVolume(ctx: Context) {
+        val pct = Store.speakerVolume
+        if (pct <= 0) return
+        try {
+            val am = ctx.getSystemService(android.media.AudioManager::class.java)
+            @Suppress("DEPRECATION")
+            if (am.isBluetoothA2dpOn) { Store.log("Volume da coluna: o som já estava no carro, não alterado"); return }
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val target = (max * pct / 100.0).toInt().coerceIn(1, max)
+            if (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) < target) {
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+                Store.log("Volume da coluna do telemóvel posto a $pct%")
+            }
+        } catch (e: Exception) {
+            Store.log("Volume da coluna: ${e.message}")
+        }
     }
 
     /** Antes de conhecer o carro: só rádios de carro / mãos-livres, ou nomes como "Peugeot". */

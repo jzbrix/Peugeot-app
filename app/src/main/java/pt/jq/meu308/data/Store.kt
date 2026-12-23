@@ -192,6 +192,11 @@ object Store {
         get() = prefs.getBoolean("returnToNav", true)
         set(v) = prefs.edit().putBoolean("returnToNav", v).apply()
 
+    /** Volume da coluna do telemóvel a aplicar ao ligar ao carro (0 = não mexer). Para o Waze pela coluna do telemóvel. */
+    var speakerVolume: Int
+        get() = prefs.getInt("speakerVolume", 80)
+        set(v) = prefs.edit().putInt("speakerVolume", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()
