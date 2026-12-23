@@ -197,6 +197,11 @@ private fun CarModeSettings() {
 
     SwitchRow("Abrir o Modo carro ao ligar ao 308", "Quando o telemóvel se liga ao carro por Bluetooth.", auto) { auto = it; Store.carModeAuto = it }
     SwitchRow("Abrir também o ${if (nav == "waze") "Waze" else "Google Maps"}", "Abre a navegação logo a seguir ao Modo carro.", navAuto) { navAuto = it; Store.navAuto = it }
+    var onlyUnlocked by remember { mutableStateOf(Store.onlyWhenUnlocked) }
+    SwitchRow("Só abrir se o telemóvel estiver desbloqueado",
+        "Com o telemóvel no bolso (bloqueado), não abre nada sozinho: fica só o botão flutuante.", onlyUnlocked) {
+        onlyUnlocked = it; Store.onlyWhenUnlocked = it
+    }
 
     if (!canOverlay) {
         Text("Para o Android deixar a app abrir sozinha, dê a permissão \"Mostrar sobre outras apps\". Sem ela, aparece só uma notificação para tocar.",

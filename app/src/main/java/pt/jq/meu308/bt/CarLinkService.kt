@@ -287,16 +287,27 @@ class CarLinkService : Service() {
         Nav.navUsed = false
         watchCalls(true)
         showBubble()
+        // Telemóvel no bolso (bloqueado ou ecrã apagado): não abre nada sozinho, fica só o botão e a notificação.
+        val inUse = phoneInUse()
+        if (!inUse && Store.onlyWhenUnlocked) Store.log("Telemóvel bloqueado: o Modo carro e o ${Nav.appName} não abrem sozinhos")
+        val autoOpen = inUse || !Store.onlyWhenUnlocked
         if (Store.carModeAuto) {
             val i = Intent(this, CarModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             // O Android só deixa abrir ecrãs a partir de segundo plano com a permissão "sobrepor a outras apps";
             // em qualquer caso fica uma notificação para abrir com um toque.
-            if (canOpenFromBackground()) try { startActivity(i) } catch (_: Exception) {}
+            if (autoOpen && canOpenFromBackground()) try { startActivity(i) } catch (_: Exception) {}
             notifyCarMode()
         }
-        if (Store.navAuto && canOpenFromBackground()) {
+        if (autoOpen && Store.navAuto && canOpenFromBackground()) {
             handler.postDelayed({ Nav.openNavApp(this) }, if (Store.carModeAuto) 1500 else 0)
         }
+    }
+
+    /** O telemóvel está a ser usado (ecrã ligado e desbloqueado)? */
+    private fun phoneInUse(): Boolean {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        return pm.isInteractive && !km.isKeyguardLocked
     }
 
     private fun canOpenFromBackground() = Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(this)

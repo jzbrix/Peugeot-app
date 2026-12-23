@@ -215,6 +215,11 @@ object Store {
     /** Muda quando as janelas da app devem fechar (o carro desligou-se). */
     val closeEvent = MutableStateFlow(0L)
 
+    /** Só abrir o Modo carro / navegação sozinhos se o telemóvel estiver desbloqueado (não no bolso). */
+    var onlyWhenUnlocked: Boolean
+        get() = prefs.getBoolean("onlyWhenUnlocked", true)
+        set(v) = prefs.edit().putBoolean("onlyWhenUnlocked", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()
