@@ -1,6 +1,7 @@
 package pt.jq.meu308.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -219,7 +221,12 @@ private enum class Step { ASK_LISTEN, READING, ASK_REPLY, DICTATE, CONFIRM, IDLE
  * "Disse: … Quer enviar, corrigir ou cancelar?".
  */
 @Composable
-private fun ConversationDialog(c: Conversation, action: String = "open", onFinished: (sent: Boolean) -> Unit = {}, onDismiss: () -> Unit) {
+private fun ConversationDialog(c: Conversation, action: String = "open", onFinished: (sent: Boolean) -> Unit = {}, onDismiss: () -> Unit) =
+    ConversationPanel(c, action, compact = false, onFinished = onFinished, onDismiss = onDismiss)
+
+/** Conversa por voz; [compact] = painel pequeno no fundo do ecrã, com o Waze visível por cima. */
+@Composable
+fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean, onFinished: (sent: Boolean) -> Unit = {}, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val listener = remember { VoiceListener(ctx) }
     var step by remember { mutableStateOf(Step.IDLE) }
@@ -330,63 +337,79 @@ private fun ConversationDialog(c: Conversation, action: String = "open", onFinis
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { listener.cancel(); Speaker.hold(ctx, false) } }
 
-    Dialog(onDismissRequest = { Speaker.stop(); end(false) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val body: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(24.dp)).background(Palette.Painel)
-                .padding(20.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(if (compact) 8.dp else 12.dp).clip(RoundedCornerShape(24.dp)).background(Palette.Painel)
+                .then(if (compact) Modifier.border(2.dp, Palette.Ambar, RoundedCornerShape(24.dp)) else Modifier)
+                .padding(if (compact) 14.dp else 20.dp)
+                .then(if (compact) Modifier else Modifier.verticalScroll(rememberScrollState())),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
-            Text(c.title, style = MaterialTheme.typography.headlineSmall, color = Palette.Giz)
-            Text(c.app, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
-
-            if (step != Step.ASK_LISTEN) c.messages.takeLast(4).forEach { m ->
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(if (m.mine) Palette.PainelAlto else Palette.Asfalto).padding(12.dp)) {
-                    if (m.mine || c.isGroup) Text(m.sender, color = Palette.Ambar, style = MaterialTheme.typography.labelLarge)
-                    Text(m.text, color = Palette.Giz, style = MaterialTheme.typography.bodyLarge)
+            if (compact) {
+                Text("${c.title}  ·  ${c.app}", style = MaterialTheme.typography.titleLarge, color = Palette.Giz,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (step != Step.ASK_LISTEN) c.messages.lastOrNull { !it.mine }?.let { m ->
+                    Text(if (c.isGroup) "${m.sender}: ${m.text}" else m.text, color = Palette.Giz,
+                        style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text(c.title, style = MaterialTheme.typography.headlineSmall, color = Palette.Giz)
+                Text(c.app, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+                if (step != Step.ASK_LISTEN) c.messages.takeLast(4).forEach { m ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (m.mine) Palette.PainelAlto else Palette.Asfalto).padding(12.dp)) {
+                        if (m.mine || c.isGroup) Text(m.sender, color = Palette.Ambar, style = MaterialTheme.typography.labelLarge)
+                        Text(m.text, color = Palette.Giz, style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
 
             // O que a app está a dizer / a ouvir
             if (prompt.isNotEmpty() || listening) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.PainelAlto).padding(12.dp)) {
-                    if (prompt.isNotEmpty()) Text("🔊 $prompt", color = Palette.Giz, style = MaterialTheme.typography.bodyLarge)
-                    if (listening) Text("🎤 A ouvir… ${heard}", color = Palette.Verde, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.PainelAlto).padding(10.dp)) {
+                    if (prompt.isNotEmpty() && !listening) Text("🔊 $prompt", color = Palette.Giz, style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (listening) Text("🎤 A ouvir… ${heard}", color = Palette.Verde, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
 
             fun stopVoice() { listener.cancel(); listening = false; Speaker.stop(); Speaker.hold(ctx, true) }
+            @Composable fun Buttons(vararg b: Triple<String, Boolean, () -> Unit>) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    b.forEach { (label, primary, action) -> Box(Modifier.weight(1f)) { BigButton(label, primary, action) } }
+                }
+            }
+            val close = Triple("Fechar", false) { Speaker.stop(); end(false) }
             when (step) {
-                Step.ASK_LISTEN -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { BigButton("Ouvir", primary = true) { stopVoice(); read() } }
-                    Box(Modifier.weight(1f)) { BigButton("Agora não") { Speaker.stop(); end(false) } }
-                }
+                Step.ASK_LISTEN -> Buttons(Triple("Ouvir", true) { stopVoice(); read() }, Triple("Agora não", false) { Speaker.stop(); end(false) })
+                Step.READING -> Buttons(Triple("Parar", false) { Speaker.stop(); end(false) })
+                Step.ASK_REPLY -> Buttons(Triple("Responder", true) { stopVoice(); dictate() }, Triple("Não", false) { Speaker.stop(); end(false) })
+                Step.DICTATE -> Buttons(Triple("Cancelar", false) { Speaker.stop(); end(false) })
                 Step.CONFIRM -> pending?.let { p ->
-                    Text("Enviar a ${c.title}:", color = Palette.Nevoa)
-                    Text("\u201C$p\u201D", style = MaterialTheme.typography.titleLarge, color = Palette.Giz)
-                    BigButton("Enviar", primary = true) { stopVoice(); send(p) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) { BigButton("Corrigir") { stopVoice(); dictate() } }
-                        Box(Modifier.weight(1f)) { BigButton("Cancelar") { Speaker.stop(); end(false) } }
-                    }
+                    Text("\u201C$p\u201D", style = MaterialTheme.typography.titleLarge, color = Palette.Giz,
+                        maxLines = if (compact) 3 else 10, overflow = TextOverflow.Ellipsis)
+                    Buttons(Triple("Enviar", true) { stopVoice(); send(p) }, Triple("Corrigir", false) { stopVoice(); dictate() },
+                        Triple("Cancelar", false) { Speaker.stop(); end(false) })
                 }
-                Step.DICTATE -> BigButton("Cancelar") { Speaker.stop(); end(false) }
                 else -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) { BigButton("Ouvir") { stopVoice(); read() } }
-                        if (canReply) Box(Modifier.weight(1.4f)) { BigButton("Responder por voz", primary = true) { stopVoice(); dictate() } }
-                    }
-                    if (canReply) QUICK_REPLIES.forEach { q -> BigButton(q) { stopVoice(); send(q) } }
-                    else Text("Esta app não permite responder a partir da notificação.", color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
-                    BigButton("Fechar") { Speaker.stop(); end(false) }
+                    if (canReply) Buttons(Triple("Ouvir", false) { stopVoice(); read() }, Triple("Responder", true) { stopVoice(); dictate() }, close)
+                    else Buttons(Triple("Ouvir", false) { stopVoice(); read() }, close)
+                    if (canReply) {
+                        var quick by remember { mutableStateOf(!compact) }
+                        if (quick) QUICK_REPLIES.forEach { q -> BigButton(q) { stopVoice(); send(q) } }
+                        else TextButton({ quick = true }) { Text("Respostas rápidas", color = Palette.Ambar) }
+                    } else Text("Esta app não permite responder a partir da notificação.", color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
     }
+    if (compact) body()
+    else Dialog(onDismissRequest = { Speaker.stop(); end(false) }, properties = DialogProperties(usePlatformDefaultWidth = false)) { body() }
 }
 
 @Composable
-private fun BigButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+internal fun BigButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if (primary) Palette.Ambar else Palette.PainelAlto)

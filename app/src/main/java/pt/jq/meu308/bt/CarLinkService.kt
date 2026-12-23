@@ -518,9 +518,10 @@ class CarLinkService : Service() {
         fun openVoice() {
             hideCard()
             try {
-                startActivity(Intent(this, CarModeActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
+                // Painel pequeno no fundo; o Waze continua visível.
+                startActivity(Intent(this, pt.jq.meu308.VoiceActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
                     .putExtra(CarModeActivity.EXTRA_ACTION, "voice")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             } catch (_: Exception) {}
         }
         button("Abrir", 0xFFF4A73B.toInt(), 0xFF141C26.toInt()) { openVoice() }
