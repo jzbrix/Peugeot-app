@@ -515,22 +515,16 @@ class CarLinkService : Service() {
                 setOnClickListener { onClick(this) }
                 row.addView(this, android.widget.LinearLayout.LayoutParams(0, px(64), 1f).apply { marginEnd = px(8) })
             }
-        button("Ouvir", 0xFFF4A73B.toInt(), 0xFF141C26.toInt()) { b ->
-            val cur = pt.jq.meu308.msg.Messages.conversations.value.firstOrNull { it.key == c.key } ?: c
-            pt.jq.meu308.msg.Speaker.say(this, pt.jq.meu308.msg.Messages.spokenText(cur))
-            pt.jq.meu308.msg.Messages.markRead(cur)
-            b.text = "Ouvir outra vez"
-            handler.removeCallbacks(hideCardRunnable); handler.postDelayed(hideCardRunnable, 60_000)
-        }
-        if (c.reply != null) button("Responder", 0xFF5CC8A1.toInt(), 0xFF141C26.toInt()) {
+        fun openVoice() {
             hideCard()
-            pt.jq.meu308.msg.Speaker.stop()
             try {
                 startActivity(Intent(this, CarModeActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
-                    .putExtra(CarModeActivity.EXTRA_ACTION, "reply")
+                    .putExtra(CarModeActivity.EXTRA_ACTION, "voice")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             } catch (_: Exception) {}
         }
+        button("Abrir", 0xFFF4A73B.toInt(), 0xFF141C26.toInt()) { openVoice() }
+        panel.setOnClickListener { openVoice() }
         button("Fechar", 0xFF283645.toInt(), 0xFFEEF2F5.toInt()) { hideCard(); pt.jq.meu308.msg.Speaker.stop() }
         panel.addView(row)
 

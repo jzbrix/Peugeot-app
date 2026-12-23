@@ -50,7 +50,8 @@ class CarModeActivity : ComponentActivity() {
             Meu308Theme {
                 // Texto claro por defeito em todo o Modo carro.
                 androidx.compose.material3.Surface(color = Palette.Asfalto, contentColor = Palette.Giz) {
-                    CarModeScreen(onClose = { finish() }, request = request.value, onRequestHandled = { request.value = null })
+                    CarModeScreen(onClose = { finish() }, request = request.value, onRequestHandled = { request.value = null },
+                        onBackToApp = { moveTaskToBack(true) })
                 }
             }
         }

@@ -66,7 +66,7 @@ import pt.jq.meu308.data.Store
 import kotlin.math.roundToInt
 
 @Composable
-fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, onRequestHandled: () -> Unit = {}) {
+fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, onRequestHandled: () -> Unit = {}, onBackToApp: () -> Unit = {}) {
     val ctx = LocalContext.current
     val status by Store.status.collectAsState()
     val trips by Store.trips.collectAsState()
@@ -75,11 +75,17 @@ fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, on
     var openKey by remember { mutableStateOf<String?>(null) }
     var showContacts by remember { mutableStateOf(false) }
     var openAction by remember { mutableStateOf("open") }
+    var fromAlert by remember { mutableStateOf(false) }
     LaunchedEffect(request) {
-        if (request != null) { showContacts = false; openKey = request.first; openAction = request.second; onRequestHandled() }
+        if (request != null) { showContacts = false; openKey = request.first; openAction = request.second; fromAlert = true; onRequestHandled() }
     }
     val phonePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) pt.jq.meu308.bt.CarLinkService.refreshCalls()
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) micPerm.launch(android.Manifest.permission.RECORD_AUDIO)
     }
     LaunchedEffect(Unit) {
         if (Store.returnToNav && androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_PHONE_STATE)
@@ -130,7 +136,7 @@ fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, on
             Modifier.weight(1.3f).padding(top = 14.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MessagesSection(onOpen = { openKey = it.key })
+            MessagesSection(onOpen = { openKey = it.key; openAction = "read"; fromAlert = false })
             if (recent.isNotEmpty()) {
                 Text("Destinos recentes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 recent.forEach { (g, t) ->
@@ -150,7 +156,7 @@ fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, on
     }
 
     val convs by Messages.conversations.collectAsState()
-    convs.firstOrNull { it.key == openKey }?.let { c -> ConversationDialog(c, openAction) { openKey = null; openAction = "open" } }
+    convs.firstOrNull { it.key == openKey }?.let { c -> ConversationDialog(c, openAction, onFinished = { if (fromAlert) { fromAlert = false; onBackToApp() } }) { openKey = null; openAction = "open" } }
 }
 
 @Composable
@@ -204,46 +210,127 @@ private val QUICK_REPLIES = listOf(
     "Ok 👍",
 )
 
-/** Ver, ouvir e responder a uma conversa, com botões grandes. */
+/** Passos da conversa por voz. */
+private enum class Step { ASK_LISTEN, READING, ASK_REPLY, DICTATE, CONFIRM, IDLE }
+
+/**
+ * Ver, ouvir e responder a uma conversa, tudo por voz (como o Android Auto) e com botões grandes:
+ * "Tem uma mensagem de X. Quer ouvir?" → lê → "Quer responder?" → ouve e transcreve →
+ * "Disse: … Quer enviar, corrigir ou cancelar?".
+ */
 @Composable
-private fun ConversationDialog(c: Conversation, action: String = "open", onDismiss: () -> Unit) {
+private fun ConversationDialog(c: Conversation, action: String = "open", onFinished: (sent: Boolean) -> Unit = {}, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
+    val listener = remember { VoiceListener(ctx) }
+    var step by remember { mutableStateOf(Step.IDLE) }
     var pending by remember { mutableStateOf<String?>(null) }
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!text.isNullOrBlank()) {
-            pending = text
-            Speaker.say(ctx, "Vou enviar: $text. Toque em enviar para confirmar.")
-        }
+    var heard by remember { mutableStateOf("") }
+    var listening by remember { mutableStateOf(false) }
+    var prompt by remember { mutableStateOf("") }
+    val canReply = c.reply != null
+
+    fun end(sent: Boolean) {
+        listener.cancel(); listening = false
+        Speaker.hold(ctx, false)
+        onDismiss(); onFinished(sent)
     }
-    fun listen() {
-        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Resposta para ${c.title}")
-        try { voice.launch(i) } catch (_: Exception) {
-            Toast.makeText(ctx, "O reconhecimento de voz não está disponível neste telemóvel.", Toast.LENGTH_LONG).show()
+    fun ask(text: String, onDone: () -> Unit) { prompt = text; listener.cancel(); listening = false; Speaker.say(ctx, text, onDone) }
+    fun hear(onResult: (String?) -> Unit) {
+        heard = ""; listening = true
+        listener.listen(onPartial = { heard = it }) { r -> listening = false; if (r != null) heard = r; onResult(r) }
+    }
+
+    // Janela do Google como alternativa quando não há reconhecimento sem janela (ou sem permissão do microfone).
+    val voiceIntent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!text.isNullOrBlank()) { pending = text; step = Step.CONFIRM; ask("Disse: $text. Quer enviar, corrigir ou cancelar?") {} }
+    }
+
+    lateinit var goConfirm: () -> Unit
+    fun dictate(retry: Boolean = false) {
+        step = Step.DICTATE; pending = null
+        if (!listener.available) {
+            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Resposta para ${c.title}")
+            try { voiceIntent.launch(i) } catch (_: Exception) {
+                Toast.makeText(ctx, "O reconhecimento de voz não está disponível neste telemóvel.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        ask(if (retry) "Não percebi. Diga outra vez a mensagem." else "Diga a sua mensagem.") {
+            hear { r ->
+                if (r.isNullOrBlank()) { if (!retry) dictate(retry = true) else ask("Não percebi. Pode usar os botões.") { step = Step.IDLE } }
+                else { pending = r; goConfirm() }
+            }
         }
     }
     fun send(text: String) {
         val ok = Messages.reply(ctx, c, text)
-        Speaker.say(ctx, if (ok) "Mensagem enviada." else "Não consegui enviar a mensagem.")
         Toast.makeText(ctx, if (ok) "Enviada para ${c.title}" else "Não foi possível enviar", Toast.LENGTH_SHORT).show()
-        if (ok) onDismiss()
+        ask(if (ok) "Mensagem enviada." else "Não consegui enviar a mensagem.") { if (ok) end(true) else step = Step.IDLE }
     }
-    fun readAloud() {
-        val unread = c.messages.filter { !it.mine }.takeLast(3)
-        Speaker.say(ctx, "Mensagem de ${c.title}. " + unread.joinToString(". ") { if (c.isGroup) "${it.sender} diz: ${it.text}" else it.text })
+    fun confirmStep(retry: Boolean = false) {
+        val p = pending ?: return
+        step = Step.CONFIRM
+        ask(if (retry) "Diga enviar, corrigir ou cancelar." else "Disse: $p. Quer enviar, corrigir ou cancelar?") {
+            hear { r ->
+                when (VoiceListener.confirm(r)) {
+                    VoiceListener.Companion.Confirm.SEND -> send(p)
+                    VoiceListener.Companion.Confirm.FIX -> dictate()
+                    VoiceListener.Companion.Confirm.CANCEL -> ask("Mensagem cancelada.") { end(false) }
+                    null -> if (!retry) confirmStep(retry = true) else ask("Pode escolher no ecrã.") {}
+                }
+            }
+        }
     }
-    LaunchedEffect(c.key, action) {
-        when {
-            action == "reply" && c.reply != null -> { Messages.markRead(c); listen() }
-            action == "read" -> { Messages.markRead(c); readAloud() }
-            c.unread -> { Messages.markRead(c); if (!c.spoken) readAloud() }
+    goConfirm = { confirmStep() }
+
+    fun askReply(retry: Boolean = false) {
+        if (!canReply) { ask("Esta aplicação não deixa responder daqui.") { end(false) }; return }
+        step = Step.ASK_REPLY
+        ask(if (retry) "Diga sim ou não. Quer responder?" else "Quer responder?") {
+            hear { r ->
+                when (VoiceListener.yesNo(r)) {
+                    true -> dictate()
+                    false -> ask("Está bem.") { end(false) }
+                    null -> if (!retry) askReply(retry = true) else ask("Pode escolher no ecrã.") { step = Step.IDLE }
+                }
+            }
+        }
+    }
+    fun read() {
+        step = Step.READING
+        Messages.markRead(c)
+        ask(Messages.spokenText(c).substringAfter(". ")) { askReply() }
+    }
+    fun askListen(retry: Boolean = false) {
+        step = Step.ASK_LISTEN
+        val intro = if (c.isGroup) "Tem uma mensagem no grupo ${c.title}, no ${c.app}." else "Tem uma mensagem de ${c.title}, no ${c.app}."
+        ask(if (retry) "Diga sim ou não. Quer ouvir?" else "$intro Quer ouvir?") {
+            hear { r ->
+                when (VoiceListener.yesNo(r)) {
+                    true -> read()
+                    false -> ask("Está bem.") { end(false) }
+                    null -> if (!retry) askListen(retry = true) else ask("Pode escolher no ecrã.") { step = Step.IDLE }
+                }
+            }
         }
     }
 
-    Dialog(onDismissRequest = { Speaker.stop(); onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // Arranque: abre o canal de chamada (microfone do carro) e começa a conversa.
+    LaunchedEffect(c.key, action) {
+        Speaker.hold(ctx, true)
+        when (action) {
+            "reply" -> if (canReply) dictate() else read()
+            "read" -> read()
+            else -> askListen()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { listener.cancel(); Speaker.hold(ctx, false) } }
+
+    Dialog(onDismissRequest = { Speaker.stop(); end(false) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(24.dp)).background(Palette.Painel)
                 .padding(20.dp).verticalScroll(rememberScrollState()),
@@ -251,7 +338,8 @@ private fun ConversationDialog(c: Conversation, action: String = "open", onDismi
         ) {
             Text(c.title, style = MaterialTheme.typography.headlineSmall, color = Palette.Giz)
             Text(c.app, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
-            c.messages.takeLast(4).forEach { m ->
+
+            if (step != Step.ASK_LISTEN) c.messages.takeLast(4).forEach { m ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(if (m.mine) Palette.PainelAlto else Palette.Asfalto).padding(12.dp)) {
                     if (m.mine || c.isGroup) Text(m.sender, color = Palette.Ambar, style = MaterialTheme.typography.labelLarge)
@@ -259,26 +347,39 @@ private fun ConversationDialog(c: Conversation, action: String = "open", onDismi
                 }
             }
 
-            val p = pending
-            if (p != null) {
-                Text("Enviar a ${c.title}:", color = Palette.Nevoa)
-                Text("\u201C$p\u201D", style = MaterialTheme.typography.titleLarge, color = Palette.Giz)
-                BigButton("Enviar", primary = true) { send(p) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { BigButton("Repetir") { pending = null; listen() } }
-                    Box(Modifier.weight(1f)) { BigButton("Cancelar") { pending = null } }
+            // O que a app está a dizer / a ouvir
+            if (prompt.isNotEmpty() || listening) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.PainelAlto).padding(12.dp)) {
+                    if (prompt.isNotEmpty()) Text("🔊 $prompt", color = Palette.Giz, style = MaterialTheme.typography.bodyLarge)
+                    if (listening) Text("🎤 A ouvir… ${heard}", color = Palette.Verde, style = MaterialTheme.typography.titleMedium)
                 }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { BigButton("Ouvir") { readAloud() } }
-                    if (c.reply != null) Box(Modifier.weight(1.4f)) { BigButton("Responder por voz", primary = true) { Speaker.stop(); listen() } }
+            }
+
+            fun stopVoice() { listener.cancel(); listening = false; Speaker.stop(); Speaker.hold(ctx, true) }
+            when (step) {
+                Step.ASK_LISTEN -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { BigButton("Ouvir", primary = true) { stopVoice(); read() } }
+                    Box(Modifier.weight(1f)) { BigButton("Agora não") { Speaker.stop(); end(false) } }
                 }
-                if (c.reply != null) {
-                    QUICK_REPLIES.forEach { q -> BigButton(q) { send(q) } }
-                } else {
-                    Text("Esta app não permite responder a partir da notificação.", color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+                Step.CONFIRM -> pending?.let { p ->
+                    Text("Enviar a ${c.title}:", color = Palette.Nevoa)
+                    Text("\u201C$p\u201D", style = MaterialTheme.typography.titleLarge, color = Palette.Giz)
+                    BigButton("Enviar", primary = true) { stopVoice(); send(p) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { BigButton("Corrigir") { stopVoice(); dictate() } }
+                        Box(Modifier.weight(1f)) { BigButton("Cancelar") { Speaker.stop(); end(false) } }
+                    }
                 }
-                BigButton("Fechar") { Speaker.stop(); onDismiss() }
+                Step.DICTATE -> BigButton("Cancelar") { Speaker.stop(); end(false) }
+                else -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { BigButton("Ouvir") { stopVoice(); read() } }
+                        if (canReply) Box(Modifier.weight(1.4f)) { BigButton("Responder por voz", primary = true) { stopVoice(); dictate() } }
+                    }
+                    if (canReply) QUICK_REPLIES.forEach { q -> BigButton(q) { stopVoice(); send(q) } }
+                    else Text("Esta app não permite responder a partir da notificação.", color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+                    BigButton("Fechar") { Speaker.stop(); end(false) }
+                }
             }
         }
     }

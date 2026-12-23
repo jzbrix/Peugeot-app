@@ -186,7 +186,10 @@ class MessageListener : NotificationListenerService() {
 object Speaker {
     private var tts: TextToSpeech? = null
     private var ready = false
-    private val queue = ArrayDeque<String>()
+    private val queue = ArrayDeque<Pair<String, (() -> Unit)?>>()
+    private var current: (() -> Unit)? = null
+    /** Mantém o canal de chamada aberto entre falas (durante uma conversa por voz). */
+    private var held = false
     private var busy = false
     private var player: android.media.MediaPlayer? = null
     private var counter = 0
@@ -194,14 +197,19 @@ object Speaker {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var app: Context
 
-    fun say(ctx: Context, text: String) {
-        if (pt.jq.meu308.bt.CarLinkService.inCall) return // nunca falar por cima de uma chamada
+    /** Fala o texto; [onDone] é chamado quando acabou de falar (ou se não foi possível). */
+    fun say(ctx: Context, text: String, onDone: (() -> Unit)? = null) {
         app = ctx.applicationContext
-        queue.addLast(text)
+        if (pt.jq.meu308.bt.CarLinkService.inCall) { onDone?.let { main.post(it) }; return } // nunca falar por cima de uma chamada
+        queue.addLast(text to onDone)
         if (tts == null) {
             tts = TextToSpeech(app) { st ->
                 ready = st == TextToSpeech.SUCCESS
-                if (!ready) { Store.log("Voz: o motor de texto para voz não arrancou"); queue.clear(); return@TextToSpeech }
+                if (!ready) {
+                    Store.log("Voz: o motor de texto para voz não arrancou")
+                    val cbs = queue.mapNotNull { it.second }; queue.clear(); cbs.forEach { main.post(it) }
+                    return@TextToSpeech
+                }
                 val r = tts?.setLanguage(Locale("pt", "PT")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 if (r < 0 && (tts?.setLanguage(Locale("pt")) ?: -1) < 0)
                     Store.log("Voz: não há voz em português instalada (Definições → Sistema → Idioma → Texto para voz)")
@@ -217,8 +225,9 @@ object Speaker {
 
     private fun next() {
         if (busy || !ready) return
-        val text = queue.removeFirstOrNull() ?: run { release(); return }
+        val (text, cb) = queue.removeFirstOrNull() ?: run { if (!held) release(); return }
         busy = true
+        current = cb
         val id = "fala${counter++ % 4}"
         val f = java.io.File(app.cacheDir, "$id.wav")
         tts?.synthesizeToFile(text, Bundle(), f, id)
@@ -229,7 +238,8 @@ object Speaker {
     private fun play(f: java.io.File) {
         val out = Store.voiceOutput
         when (out) {
-            "call" -> if (startCallAudio()) {
+            "call" -> if (callAudio) startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null)
+            else if (startCallAudio()) {
                 // O rádio precisa de um instante para abrir o canal de chamada.
                 main.postDelayed({ startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null) }, 1200)
             } else startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
@@ -302,9 +312,22 @@ object Speaker {
     private fun finishOne() {
         player?.release(); player = null
         busy = false
-        if (queue.isEmpty()) main.postDelayed({ if (!busy && queue.isEmpty()) release() }, 400)
+        val cb = current; current = null
+        if (queue.isEmpty() && !held) main.postDelayed({ if (!busy && queue.isEmpty() && !held) release() }, 400)
         next()
+        cb?.invoke()
     }
+
+    /** Início/fim de uma conversa por voz: o canal de chamada fica aberto para ouvir pelo microfone do carro. */
+    fun hold(ctx: Context, on: Boolean) {
+        app = ctx.applicationContext
+        held = on
+        if (on) { if (Store.voiceOutput == "call") startCallAudio() }
+        else if (!busy && queue.isEmpty()) release()
+    }
+
+    /** Fluxo de áudio para o bip antes de ouvir. */
+    val beepStream get() = if (callAudio) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
 
     private fun release() {
         stopCallAudio()
@@ -316,7 +339,8 @@ object Speaker {
         if (!::app.isInitialized) return
         main.post {
             queue.clear(); tts?.stop()
-            player?.release(); player = null; busy = false
+            player?.release(); player = null; busy = false; current = null
+            held = false
             release()
         }
     }
