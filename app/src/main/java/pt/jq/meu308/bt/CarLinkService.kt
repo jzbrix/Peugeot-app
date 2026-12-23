@@ -46,6 +46,8 @@ import pt.jq.meu308.protocol.MsgType
 import pt.jq.meu308.protocol.Trip
 import pt.jq.meu308.protocol.toHex
 import java.io.IOException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.OutputStream
 import java.util.Locale
 
@@ -82,9 +84,12 @@ class CarLinkService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val scope = kotlinx.coroutines.MainScope()
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        scope.launch { pt.jq.meu308.msg.Messages.conversations.collect { updateBadge(it) } }
         Store.init(this)
         createChannels()
     }
@@ -119,6 +124,7 @@ class CarLinkService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         hideBubble()
         watchCalls(false)
         instance = null
@@ -362,7 +368,7 @@ class CarLinkService : Service() {
         val wm = getSystemService(WindowManager::class.java)
         val d = resources.displayMetrics.density
         val size = (60 * d).toInt()
-        val v = ImageView(this).apply {
+        val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_car)
             setColorFilter(0xFF141C26.toInt())
             background = GradientDrawable().apply {
@@ -372,8 +378,21 @@ class CarLinkService : Service() {
             }
             val pad = (14 * d).toInt(); setPadding(pad, pad, pad, pad)
             elevation = 8 * d
+        }
+        val badge = android.widget.TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE0533F.toInt()) }
+            elevation = 10 * d
+            visibility = View.GONE
+        }
+        val v = android.widget.FrameLayout(this).apply {
+            addView(icon, android.widget.FrameLayout.LayoutParams(size, size))
+            val bs = (24 * d).toInt()
+            addView(badge, android.widget.FrameLayout.LayoutParams(bs, bs, Gravity.TOP or Gravity.END))
             contentDescription = "Abrir o Modo carro"
         }
+        bubbleIcon = icon; bubbleBadge = badge
         val dm = resources.displayMetrics
         val lp = WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -418,12 +437,50 @@ class CarLinkService : Service() {
                 else -> false
             }
         }
-        try { wm.addView(v, lp); bubble = v; bubbleLp = lp } catch (e: Exception) { Store.log("Botão flutuante: ${e.message}") }
+        try { wm.addView(v, lp); bubble = v; bubbleLp = lp; updateBadge(pt.jq.meu308.msg.Messages.conversations.value) } catch (e: Exception) { Store.log("Botão flutuante: ${e.message}") }
     }
 
     fun hideBubble() {
         bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
-        bubble = null
+        bubble = null; bubbleIcon = null; bubbleBadge = null
+    }
+
+    private var bubbleIcon: ImageView? = null
+    private var bubbleBadge: android.widget.TextView? = null
+
+    /** Número de conversas por ler no botão; o botão fica verde quando há mensagens. */
+    private fun updateBadge(list: List<pt.jq.meu308.msg.Conversation>) {
+        val now = System.currentTimeMillis()
+        val n = list.count { it.unread && now - it.updated < 3 * 3600_000L }
+        bubbleBadge?.apply { text = if (n > 9) "9+" else "$n"; visibility = if (n > 0) View.VISIBLE else View.GONE }
+        (bubbleIcon?.background as? GradientDrawable)?.setColor(if (n > 0) 0xFF5CC8A1.toInt() else 0xFFF4A73B.toInt())
+        if (n == 0) try { getSystemService(NotificationManager::class.java).cancel(5) } catch (_: Exception) {}
+    }
+
+    /** Aviso por cima do Waze quando chega uma mensagem com o telemóvel ligado ao carro. */
+    fun notifyMessage(c: pt.jq.meu308.msg.Conversation) {
+        try {
+            fun open(req: Int, action: String) = PendingIntent.getActivity(
+                this, req,
+                Intent(this, CarModeActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
+                    .putExtra(CarModeActivity.EXTRA_ACTION, action)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val last = c.messages.lastOrNull { !it.mine }?.text ?: ""
+            val b = NotificationCompat.Builder(this, CH_CAR)
+                .setSmallIcon(R.drawable.ic_car)
+                .setContentTitle("${c.title} (${c.app})")
+                .setContentText(last)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setTimeoutAfter(5 * 60_000L)
+                .setContentIntent(open(10, "open"))
+                .addAction(0, "Ouvir", open(11, "read"))
+            if (c.reply != null) b.addAction(0, "Responder", open(12, "reply"))
+            getSystemService(NotificationManager::class.java).notify(5, b.build())
+        } catch (_: SecurityException) {}
     }
 
     /** Esconde o botão enquanto o Modo carro está à frente. */
@@ -533,6 +590,12 @@ class CarLinkService : Service() {
         @Volatile var isRunning = false
         @Volatile var instance: CarLinkService? = null
         @Volatile var inCall = false
+
+        /** Nova mensagem com o carro ligado: aviso e contador no botão. */
+        fun newMessage(c: pt.jq.meu308.msg.Conversation) {
+            val s = instance ?: return
+            s.handler.post { s.notifyMessage(c) }
+        }
 
         /** Chamado depois de a permissão "Telefone" ser dada, para começar a seguir as chamadas. */
         fun refreshCalls() { instance?.let { s -> s.handler.post { if (Store.status.value.connected) s.watchCalls(true) } } }

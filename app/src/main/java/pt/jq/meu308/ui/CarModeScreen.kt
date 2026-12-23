@@ -66,7 +66,7 @@ import pt.jq.meu308.data.Store
 import kotlin.math.roundToInt
 
 @Composable
-fun CarModeScreen(onClose: () -> Unit) {
+fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, onRequestHandled: () -> Unit = {}) {
     val ctx = LocalContext.current
     val status by Store.status.collectAsState()
     val trips by Store.trips.collectAsState()
@@ -74,6 +74,10 @@ fun CarModeScreen(onClose: () -> Unit) {
     val last = sorted.firstOrNull()
     var openKey by remember { mutableStateOf<String?>(null) }
     var showContacts by remember { mutableStateOf(false) }
+    var openAction by remember { mutableStateOf("open") }
+    LaunchedEffect(request) {
+        if (request != null) { showContacts = false; openKey = request.first; openAction = request.second; onRequestHandled() }
+    }
     val phonePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) pt.jq.meu308.bt.CarLinkService.refreshCalls()
     }
@@ -146,7 +150,7 @@ fun CarModeScreen(onClose: () -> Unit) {
     }
 
     val convs by Messages.conversations.collectAsState()
-    convs.firstOrNull { it.key == openKey }?.let { c -> ConversationDialog(c) { openKey = null } }
+    convs.firstOrNull { it.key == openKey }?.let { c -> ConversationDialog(c, openAction) { openKey = null; openAction = "open" } }
 }
 
 @Composable
@@ -202,7 +206,7 @@ private val QUICK_REPLIES = listOf(
 
 /** Ver, ouvir e responder a uma conversa, com botões grandes. */
 @Composable
-private fun ConversationDialog(c: Conversation, onDismiss: () -> Unit) {
+private fun ConversationDialog(c: Conversation, action: String = "open", onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var pending by remember { mutableStateOf<String?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -231,7 +235,13 @@ private fun ConversationDialog(c: Conversation, onDismiss: () -> Unit) {
         val unread = c.messages.filter { !it.mine }.takeLast(3)
         Speaker.say(ctx, "Mensagem de ${c.title}. " + unread.joinToString(". ") { if (c.isGroup) "${it.sender} diz: ${it.text}" else it.text })
     }
-    LaunchedEffect(c.key) { if (c.unread) { Messages.markRead(c); readAloud() } }
+    LaunchedEffect(c.key, action) {
+        when {
+            action == "reply" && c.reply != null -> { Messages.markRead(c); listen() }
+            action == "read" -> { Messages.markRead(c); readAloud() }
+            c.unread -> { Messages.markRead(c); if (!c.spoken) readAloud() }
+        }
+    }
 
     Dialog(onDismissRequest = { Speaker.stop(); onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(

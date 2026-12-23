@@ -34,6 +34,7 @@ data class Conversation(
     val updated: Long,
     val reply: NotificationCompat.Action?,
     val unread: Boolean,
+    val spoken: Boolean = false,
 )
 
 object Messages {
@@ -103,16 +104,24 @@ object Messages {
             if (reply != null) update(old.copy(reply = reply))
             return
         }
+        val connected = Store.status.value.connected
+        val speak = Store.readAloud && connected && fresh.isNotEmpty() && !pt.jq.meu308.bt.CarLinkService.inCall
         val conv = Conversation(key, sbn.packageName, app, title, group, msgs.takeLast(6),
-            msgs.maxOf { it.time }, reply ?: old?.reply, unread = true)
+            msgs.maxOf { it.time }, reply ?: old?.reply, unread = true, spoken = speak)
         update(conv)
+        Store.log("Mensagem de $title ($app)" + when {
+            !connected -> " — carro não ligado, só guardada"
+            speak -> " — lida em voz alta" + if (conv.reply == null) ", sem opção de responder" else ""
+            else -> " — leitura em voz alta desligada"
+        })
 
-        if (Store.readAloud && Store.status.value.connected && fresh.isNotEmpty()) {
+        if (speak) {
             val lines = fresh.takeLast(3).joinToString(". ") { m ->
                 if (group) "${m.sender} diz: ${m.text}" else m.text
             }
             Speaker.say(ctx, "Mensagem de $title, no $app. $lines")
         }
+        if (connected) pt.jq.meu308.bt.CarLinkService.newMessage(conv)
     }
 
     fun onRemoved(sbn: StatusBarNotification) {
@@ -154,6 +163,8 @@ object Messages {
 /** Recebe as notificações do telemóvel (precisa de "Acesso a notificações"). */
 class MessageListener : NotificationListenerService() {
     override fun onCreate() { super.onCreate(); Store.init(this) }
+    override fun onListenerConnected() { Store.log("Leitura de mensagens: acesso ativo") }
+    override fun onListenerDisconnected() { Store.log("Leitura de mensagens: o Android desligou o acesso") }
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try { Messages.onPosted(this, sbn) } catch (e: Exception) { Store.log("Mensagens: ${e.message}") }
     }
@@ -180,8 +191,13 @@ object Speaker {
         if (tts == null) {
             tts = TextToSpeech(app) { st ->
                 ready = st == TextToSpeech.SUCCESS
+                if (!ready) Store.log("Voz: o motor de texto para voz não arrancou")
                 if (ready) {
-                    tts?.language = Locale("pt", "PT")
+                    val r = tts?.setLanguage(Locale("pt", "PT")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    if (r < 0) {
+                        val r2 = tts?.setLanguage(Locale("pt")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                        if (r2 < 0) Store.log("Voz: não há voz em português instalada (Definições → Sistema → Idioma → Texto para voz)")
+                    }
                     tts?.setAudioAttributes(attrs)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {}
