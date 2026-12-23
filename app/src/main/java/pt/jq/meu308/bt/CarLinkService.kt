@@ -248,7 +248,7 @@ class CarLinkService : Service() {
                             Store.log("   consumo=${t.consumption} combustível=${t.fuelLevel}% autonomia=${t.fuelAutonomy} revisão=${t.maintenanceKm}km/${t.maintenanceDays}d fim=${t.endLat},${t.endLon} morada=${t.endAddress}")
                             Store.log("   bruto=${t.rawHex}")
                             send(out, AltranMessage.tripAck(msg, 0), key, "ACK viagem #${t.number}")
-                            if (isNew) notifyTrip(t)
+                            if (isNew && Store.tripNotifications) notifyTrip(t)
                             if (isNew) Store.lastDetectedRefuel?.let { notifyRefuel(it.liters) }
                         }
                     }
@@ -258,7 +258,7 @@ class CarLinkService : Service() {
             }
         }
         Store.log("Carro desligado ($received viagens recebidas nesta ligação)")
-        handler.post { hideBubble(); watchCalls(false) }
+        handler.post { hideBubble(); watchCalls(false); scheduleClose() }
         sessionActive = false
         // Dá uns segundos para o carro voltar a ligar (pode reconectar); depois o idleCheck para o serviço.
         idleSince = System.currentTimeMillis() - IDLE_TIMEOUT_MS + 20_000
@@ -267,7 +267,22 @@ class CarLinkService : Service() {
 
     // ---------- modo carro ----------
     /** O telemóvel ligou-se ao carro: abre o Modo carro e, se pedido, a navegação. */
+    private val closeRunnable = Runnable {
+        if (Store.status.value.connected) return@Runnable
+        Store.log("Carro desligado: a fechar a app e o Modo carro")
+        pt.jq.meu308.msg.Speaker.stop()
+        Store.closeEvent.value = System.currentTimeMillis()
+    }
+
+    /** O carro desligou-se: fecha a app e o Modo carro se não voltar a ligar em 15 s. */
+    private fun scheduleClose() {
+        if (!Store.closeOnDisconnect) return
+        handler.removeCallbacks(closeRunnable)
+        handler.postDelayed(closeRunnable, 15_000)
+    }
+
     private fun onCarConnected() {
+        handler.removeCallbacks(closeRunnable)
         bubbleDismissed = false
         Nav.navUsed = false
         watchCalls(true)
@@ -599,6 +614,7 @@ class CarLinkService : Service() {
         try { getSystemService(NotificationManager::class.java).cancel(4) } catch (_: Exception) {}
         updateNotification("À espera do carro…")
         Store.log("Simulação: carro desligado")
+        scheduleClose()
     }
 
     private fun send(out: OutputStream, m: AltranMessage, key: ByteArray, label: String) {

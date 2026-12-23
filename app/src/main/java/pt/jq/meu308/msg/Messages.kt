@@ -176,58 +176,148 @@ class MessageListener : NotificationListenerService() {
     }
 }
 
-/** Fala em português pelas colunas (pelo Bluetooth do carro), baixando a música. */
+/**
+ * Fala em português. Três saídas possíveis (Definições → Modo carro):
+ *  - "call": pelo canal das chamadas (Bluetooth mãos-livres). O rádio do carro toca-o sempre,
+ *    seja qual for a fonte, e corta a música enquanto fala — como numa chamada.
+ *  - "phone": pela coluna do telemóvel (como o Waze).
+ *  - "media": pelo Bluetooth de música (só se ouve com a fonte "Bluetooth" no rádio).
+ */
 object Speaker {
     private var tts: TextToSpeech? = null
     private var ready = false
-    private val pending = mutableListOf<String>()
-    private var focus: AudioFocusRequest? = null
+    private val queue = ArrayDeque<String>()
+    private var busy = false
+    private var player: android.media.MediaPlayer? = null
     private var counter = 0
-
-    private val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private var focus: AudioFocusRequest? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private lateinit var app: Context
 
     fun say(ctx: Context, text: String) {
         if (pt.jq.meu308.bt.CarLinkService.inCall) return // nunca falar por cima de uma chamada
-        val app = ctx.applicationContext
+        app = ctx.applicationContext
+        queue.addLast(text)
         if (tts == null) {
             tts = TextToSpeech(app) { st ->
                 ready = st == TextToSpeech.SUCCESS
-                if (!ready) Store.log("Voz: o motor de texto para voz não arrancou")
-                if (ready) {
-                    val r = tts?.setLanguage(Locale("pt", "PT")) ?: TextToSpeech.LANG_NOT_SUPPORTED
-                    if (r < 0) {
-                        val r2 = tts?.setLanguage(Locale("pt")) ?: TextToSpeech.LANG_NOT_SUPPORTED
-                        if (r2 < 0) Store.log("Voz: não há voz em português instalada (Definições → Sistema → Idioma → Texto para voz)")
-                    }
-                    tts?.setAudioAttributes(attrs)
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) {}
-                        override fun onDone(id: String?) { if (tts?.isSpeaking != true) release(app) }
-                        @Deprecated("Deprecated in Java") override fun onError(id: String?) { release(app) }
-                    })
-                    pending.forEach { speak(app, it) }
-                }
-                pending.clear()
+                if (!ready) { Store.log("Voz: o motor de texto para voz não arrancou"); queue.clear(); return@TextToSpeech }
+                val r = tts?.setLanguage(Locale("pt", "PT")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                if (r < 0 && (tts?.setLanguage(Locale("pt")) ?: -1) < 0)
+                    Store.log("Voz: não há voz em português instalada (Definições → Sistema → Idioma → Texto para voz)")
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) { main.post { play(java.io.File(app.cacheDir, "$id.wav")) } }
+                    @Deprecated("Deprecated in Java") override fun onError(id: String?) { main.post { finishOne() } }
+                })
+                main.post { next() }
             }
-        }
-        if (ready) speak(app, text) else pending.add(text)
+        } else if (ready) main.post { next() }
     }
 
-    private fun speak(ctx: Context, text: String) {
-        val am = ctx.getSystemService(AudioManager::class.java)
-        if (focus == null) {
-            focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
-            am.requestAudioFocus(focus!!)
-        }
-        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "m${counter++}")
+    private fun next() {
+        if (busy || !ready) return
+        val text = queue.removeFirstOrNull() ?: run { release(); return }
+        busy = true
+        val id = "fala${counter++ % 4}"
+        val f = java.io.File(app.cacheDir, "$id.wav")
+        tts?.synthesizeToFile(text, Bundle(), f, id)
     }
 
-    private fun release(ctx: Context) {
-        focus?.let { ctx.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+    private val am get() = app.getSystemService(AudioManager::class.java)
+
+    private fun play(f: java.io.File) {
+        val out = Store.voiceOutput
+        when (out) {
+            "call" -> if (startCallAudio()) {
+                // O rádio precisa de um instante para abrir o canal de chamada.
+                main.postDelayed({ startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null) }, 1200)
+            } else startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
+            "phone" -> startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
+            else -> startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, null)
+        }
+    }
+
+    private fun speaker(): android.media.AudioDeviceInfo? =
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+
+    private var callAudio = false
+
+    /** Abre o canal de chamada Bluetooth (SCO) para o carro. */
+    @Suppress("DEPRECATION")
+    private fun startCallAudio(): Boolean {
+        if (callAudio) return true
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val dev = am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                    ?: run { Store.log("Voz: o carro não aceitou o canal de chamada — vai pela coluna do telemóvel"); return false }
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (!am.setCommunicationDevice(dev)) { am.mode = AudioManager.MODE_NORMAL; return false }
+            } else {
+                if (!am.isBluetoothScoAvailableOffCall) return false
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+            }
+            callAudio = true
+            true
+        } catch (e: Exception) {
+            Store.log("Voz: ${e.message}"); false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopCallAudio() {
+        if (!callAudio) return
+        callAudio = false
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
+            else { am.isBluetoothScoOn = false; am.stopBluetoothSco() }
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {}
+    }
+
+    private fun startPlayer(f: java.io.File, usage: Int, device: android.media.AudioDeviceInfo?) {
+        try {
+            val attrs = AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            if (focus == null) {
+                focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
+                am.requestAudioFocus(focus!!)
+            }
+            player?.release()
+            player = android.media.MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(f.absolutePath)
+                if (device != null && android.os.Build.VERSION.SDK_INT >= 28) setPreferredDevice(device)
+                setOnCompletionListener { finishOne() }
+                setOnErrorListener { _, _, _ -> finishOne(); true }
+                prepare()
+                start()
+            }
+        } catch (e: Exception) {
+            Store.log("Voz: não consegui tocar (${e.message})"); finishOne()
+        }
+    }
+
+    private fun finishOne() {
+        player?.release(); player = null
+        busy = false
+        if (queue.isEmpty()) main.postDelayed({ if (!busy && queue.isEmpty()) release() }, 400)
+        next()
+    }
+
+    private fun release() {
+        stopCallAudio()
+        focus?.let { am.abandonAudioFocusRequest(it) }
         focus = null
     }
 
-    fun stop() { tts?.stop() }
+    fun stop() {
+        if (!::app.isInitialized) return
+        main.post {
+            queue.clear(); tts?.stop()
+            player?.release(); player = null; busy = false
+            release()
+        }
+    }
 }

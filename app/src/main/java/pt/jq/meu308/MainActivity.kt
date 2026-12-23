@@ -1,5 +1,8 @@
 package pt.jq.meu308
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -59,6 +62,10 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         Store.init(this)
+        val created = System.currentTimeMillis()
+        lifecycleScope.launch {
+            Store.closeEvent.collect { t -> if (t > created) finishAndRemoveTask() }
+        }
         handleIntent(intent)
         setContent { Meu308Theme { AppRoot(startTab.intValue) } }
         val needed = buildList {

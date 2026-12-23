@@ -1,5 +1,8 @@
 package pt.jq.meu308
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -37,6 +40,10 @@ class CarModeActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         Store.init(this)
+        val created = System.currentTimeMillis()
+        lifecycleScope.launch {
+            Store.closeEvent.collect { t -> if (t > created) finishAndRemoveTask() }
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         handle(intent)
         setContent {

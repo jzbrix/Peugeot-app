@@ -262,9 +262,32 @@ private fun CarModeSettings() {
             }) { Text("Info da app") }
         }
     }
+    Text("Voz das mensagens", style = MaterialTheme.typography.bodyLarge)
+    var voice by remember { mutableStateOf(Store.voiceOutput) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("call" to "Carro (chamada)", "phone" to "Telemóvel", "media" to "Bluetooth").forEach { (k, l) ->
+            androidx.compose.material3.FilterChip(voice == k, { voice = k; Store.voiceOutput = k }, label = { Text(l) })
+        }
+    }
+    Text(when (voice) {
+        "call" -> "Ouve-se nas colunas do carro como uma chamada, com qualquer fonte do rádio. A música é cortada enquanto fala."
+        "phone" -> "Ouve-se pela coluna do telemóvel, como o Waze."
+        else -> "Pelo Bluetooth de música: só se ouve com a fonte \"Bluetooth\" no rádio."
+    }, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ pt.jq.meu308.msg.Speaker.say(ctx, "Olá. Esta é a voz das mensagens do Meu 308.") }) { Text("Testar a voz") }
+
     var readAloud by remember { mutableStateOf(Store.readAloud) }
     SwitchRow("Ler logo em voz alta, sem esperar", "Desligado: aparece um aviso por cima do Waze e escolhe Ouvir ou Responder. Só com o carro ligado.", readAloud) {
         readAloud = it; Store.readAloud = it
+    }
+
+    var tripNotif by remember { mutableStateOf(Store.tripNotifications) }
+    SwitchRow("Avisar quando termina uma viagem", "Notificação com os km de cada viagem.", tripNotif) {
+        tripNotif = it; Store.tripNotifications = it
+    }
+    var closeOff by remember { mutableStateOf(Store.closeOnDisconnect) }
+    SwitchRow("Fechar a app ao desligar o carro", "Fecha o Modo carro e a app 15 segundos depois de o carro se desligar.", closeOff) {
+        closeOff = it; Store.closeOnDisconnect = it
     }
 
     val simulating = status.connected && status.headUnit == "Simulação"

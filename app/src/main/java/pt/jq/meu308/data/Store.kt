@@ -197,6 +197,24 @@ object Store {
         get() = prefs.getInt("speakerVolume", 80)
         set(v) = prefs.edit().putInt("speakerVolume", v).apply()
 
+    /** Saída da voz: "call" (canal de chamada do carro), "phone" (coluna do telemóvel) ou "media" (Bluetooth música). */
+    var voiceOutput: String
+        get() = prefs.getString("voiceOutput", "call") ?: "call"
+        set(v) = prefs.edit().putString("voiceOutput", v).apply()
+
+    /** Notificação no fim de cada viagem. */
+    var tripNotifications: Boolean
+        get() = prefs.getBoolean("tripNotifications", false)
+        set(v) = prefs.edit().putBoolean("tripNotifications", v).apply()
+
+    /** Fechar a app e o Modo carro quando o carro se desliga. */
+    var closeOnDisconnect: Boolean
+        get() = prefs.getBoolean("closeOnDisconnect", true)
+        set(v) = prefs.edit().putBoolean("closeOnDisconnect", v).apply()
+
+    /** Muda quando as janelas da app devem fechar (o carro desligou-se). */
+    val closeEvent = MutableStateFlow(0L)
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()
