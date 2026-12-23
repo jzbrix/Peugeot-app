@@ -79,7 +79,11 @@ fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, on
     var openAction by remember { mutableStateOf("open") }
     var fromAlert by remember { mutableStateOf(false) }
     LaunchedEffect(request) {
-        if (request != null) { showContacts = false; openKey = request.first; openAction = request.second; fromAlert = true; onRequestHandled() }
+        if (request != null) {
+            if (request.second == "contacts") { showContacts = true; openKey = null }
+            else { showContacts = false; openKey = request.first; openAction = request.second; fromAlert = true }
+            onRequestHandled()
+        }
     }
     val phonePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) pt.jq.meu308.bt.CarLinkService.refreshCalls()

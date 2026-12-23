@@ -443,8 +443,9 @@ class CarLinkService : Service() {
                         Store.bubbleX = lp.x; Store.bubbleY = lp.y
                     } else {
                         try {
-                            startActivity(Intent(this, CarModeActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                            // Painel pequeno com os atalhos; o Waze continua visível.
+                            startActivity(Intent(this, pt.jq.meu308.QuickPanelActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                         } catch (_: Exception) {}
                     }
                     true
