@@ -80,3 +80,5 @@ fun prettyAddress(a: String?): String? = a?.replace("(", ", ")?.replace(")", "")
     ?.split(" ")?.joinToString(" ") { w ->
         if (w in setOf("de", "da", "do", "das", "dos", "e")) w else w.replaceFirstChar { it.uppercase() }
     }
+    ?.replace(Regex("^[\\s.,;:-]+"), "")?.replace(Regex("\\s*,(\\s*,)+"), ",")?.trim()
+    ?.takeIf { it.any(Char::isLetter) }

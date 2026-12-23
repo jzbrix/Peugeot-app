@@ -46,6 +46,10 @@ class CarModeActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         handle(intent)
+        // "Voltar" regressa à app anterior (ex.: Waze) sem fechar o Modo carro.
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { moveTaskToBack(true) }
+        })
         setContent {
             Meu308Theme {
                 // Texto claro por defeito em todo o Modo carro.
@@ -60,8 +64,7 @@ class CarModeActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(true) }
     override fun onPause() {
         super.onPause()
-        // Saiu do Modo carro (X ou voltar): o botão desaparece. Foi para o Waze ou outra app: o botão aparece.
-        if (isFinishing) pt.jq.meu308.bt.CarLinkService.dismissBubble()
-        else pt.jq.meu308.bt.CarLinkService.bubbleHidden(false)
+        // Ao sair do Modo carro (voltar, X ou outra app) o botão flutuante volta a aparecer enquanto estiver ligado ao carro.
+        pt.jq.meu308.bt.CarLinkService.bubbleHidden(false)
     }
 }

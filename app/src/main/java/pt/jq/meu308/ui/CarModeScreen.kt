@@ -147,7 +147,7 @@ fun CarModeScreen(onClose: () -> Unit, request: Pair<String, String>? = null, on
                     ) {
                         Icon(Icons.Filled.LocationOn, null, tint = Palette.Ambar)
                         Spacer(Modifier.width(12.dp))
-                        Text(prettyAddress(t.endAddress) ?: "%.4f, %.4f".format(g.lat, g.lon),
+                        Text(prettyAddress(t.endAddress) ?: "Sem morada (%.4f, %.4f)".format(g.lat, g.lon),
                             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
