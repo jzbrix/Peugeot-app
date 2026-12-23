@@ -263,7 +263,7 @@ private fun CarModeSettings() {
         }
     }
     var readAloud by remember { mutableStateOf(Store.readAloud) }
-    SwitchRow("Ler mensagens novas em voz alta", "Só quando está ligado ao carro. A música baixa enquanto fala.", readAloud) {
+    SwitchRow("Ler logo em voz alta, sem esperar", "Desligado: aparece um aviso por cima do Waze e escolhe Ouvir ou Responder. Só com o carro ligado.", readAloud) {
         readAloud = it; Store.readAloud = it
     }
 

@@ -111,16 +111,11 @@ object Messages {
         update(conv)
         Store.log("Mensagem de $title ($app)" + when {
             !connected -> " — carro não ligado, só guardada"
-            speak -> " — lida em voz alta" + if (conv.reply == null) ", sem opção de responder" else ""
-            else -> " — leitura em voz alta desligada"
-        })
+            speak -> " — aviso mostrado e lida em voz alta"
+            else -> " — aviso mostrado"
+        } + if (connected && conv.reply == null) " (esta app não deixa responder pela notificação)" else "")
 
-        if (speak) {
-            val lines = fresh.takeLast(3).joinToString(". ") { m ->
-                if (group) "${m.sender} diz: ${m.text}" else m.text
-            }
-            Speaker.say(ctx, "Mensagem de $title, no $app. $lines")
-        }
+        if (speak) Speaker.say(ctx, spokenText(conv))
         if (connected) pt.jq.meu308.bt.CarLinkService.newMessage(conv)
     }
 
@@ -137,6 +132,14 @@ object Messages {
     }
 
     fun markRead(c: Conversation) = update(c.copy(unread = false))
+
+    /** Texto para ler em voz alta: as últimas mensagens recebidas da conversa. */
+    fun spokenText(c: Conversation): String {
+        val lines = c.messages.filter { !it.mine }.takeLast(3).joinToString(". ") { m ->
+            if (c.isGroup) "${m.sender} diz: ${m.text}" else m.text
+        }
+        return "Mensagem de ${c.title}, no ${c.app}. $lines"
+    }
 
     /** Responde através da ação "Responder" da notificação, como o Android Auto. */
     fun reply(ctx: Context, c: Conversation, text: String): Boolean {

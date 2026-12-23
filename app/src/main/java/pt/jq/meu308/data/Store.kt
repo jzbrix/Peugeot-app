@@ -171,8 +171,8 @@ object Store {
 
     /** Ler mensagens novas em voz alta quando ligado ao carro. */
     var readAloud: Boolean
-        get() = prefs.getBoolean("readAloud", true)
-        set(v) = prefs.edit().putBoolean("readAloud", v).apply()
+        get() = prefs.getBoolean("readAloud2", false)
+        set(v) = prefs.edit().putBoolean("readAloud2", v).apply()
 
     /** Botão flutuante do Modo carro por cima das outras apps. */
     var bubble: Boolean

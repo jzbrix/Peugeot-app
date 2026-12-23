@@ -443,6 +443,7 @@ class CarLinkService : Service() {
     fun hideBubble() {
         bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
         bubble = null; bubbleIcon = null; bubbleBadge = null
+        hideCard()
     }
 
     private var bubbleIcon: ImageView? = null
@@ -455,6 +456,85 @@ class CarLinkService : Service() {
         bubbleBadge?.apply { text = if (n > 9) "9+" else "$n"; visibility = if (n > 0) View.VISIBLE else View.GONE }
         (bubbleIcon?.background as? GradientDrawable)?.setColor(if (n > 0) 0xFF5CC8A1.toInt() else 0xFFF4A73B.toInt())
         if (n == 0) try { getSystemService(NotificationManager::class.java).cancel(5) } catch (_: Exception) {}
+    }
+
+    // ---------- aviso de mensagem por cima do Waze ----------
+    private var card: View? = null
+    private val hideCardRunnable = Runnable { hideCard() }
+
+    fun hideCard() {
+        handler.removeCallbacks(hideCardRunnable)
+        card?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        card = null
+    }
+
+    /** Cartão grande no topo do ecrã: quem enviou, o texto e os botões Ouvir / Responder / Fechar. */
+    fun showMessageCard(c: pt.jq.meu308.msg.Conversation) {
+        if (!Settings.canDrawOverlays(this)) { notifyMessage(c); return }
+        hideCard()
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        fun rounded(color: Int, stroke: Int? = null) = GradientDrawable().apply {
+            cornerRadius = 18 * d; setColor(color); stroke?.let { setStroke(px(2), it) }
+        }
+        fun label(text: String, size: Float, color: Int, bold: Boolean = false, lines: Int = 1) = android.widget.TextView(this).apply {
+            this.text = text; textSize = size; setTextColor(color); maxLines = lines
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            background = rounded(0xFF1E2935.toInt(), 0xFFF4A73B.toInt())
+            setPadding(px(16), px(14), px(16), px(14))
+            elevation = 12 * d
+        }
+        panel.addView(label(c.title, 21f, 0xFFEEF2F5.toInt(), bold = true))
+        panel.addView(label("Mensagem nova no ${c.app}", 14f, 0xFF8EA0B2.toInt()))
+        val preview = c.messages.lastOrNull { !it.mine }?.let { if (c.isGroup) "${it.sender}: ${it.text}" else it.text } ?: ""
+        panel.addView(label(preview, 18f, 0xFFEEF2F5.toInt(), lines = 3).apply { setPadding(0, px(8), 0, px(12)) })
+
+        val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        fun button(text: String, bg: Int, fg: Int, onClick: (android.widget.TextView) -> Unit) =
+            label(text, 18f, fg, bold = true).apply {
+                gravity = Gravity.CENTER; background = rounded(bg)
+                setOnClickListener { onClick(this) }
+                row.addView(this, android.widget.LinearLayout.LayoutParams(0, px(64), 1f).apply { marginEnd = px(8) })
+            }
+        button("Ouvir", 0xFFF4A73B.toInt(), 0xFF141C26.toInt()) { b ->
+            val cur = pt.jq.meu308.msg.Messages.conversations.value.firstOrNull { it.key == c.key } ?: c
+            pt.jq.meu308.msg.Speaker.say(this, pt.jq.meu308.msg.Messages.spokenText(cur))
+            pt.jq.meu308.msg.Messages.markRead(cur)
+            b.text = "Ouvir outra vez"
+            handler.removeCallbacks(hideCardRunnable); handler.postDelayed(hideCardRunnable, 60_000)
+        }
+        if (c.reply != null) button("Responder", 0xFF5CC8A1.toInt(), 0xFF141C26.toInt()) {
+            hideCard()
+            pt.jq.meu308.msg.Speaker.stop()
+            try {
+                startActivity(Intent(this, CarModeActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
+                    .putExtra(CarModeActivity.EXTRA_ACTION, "reply")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            } catch (_: Exception) {}
+        }
+        button("Fechar", 0xFF283645.toInt(), 0xFFEEF2F5.toInt()) { hideCard(); pt.jq.meu308.msg.Speaker.stop() }
+        panel.addView(row)
+
+        val wrap = android.widget.FrameLayout(this).apply {
+            setPadding(px(10), px(36), px(10), 0)
+            addView(panel)
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP }
+        try {
+            getSystemService(WindowManager::class.java).addView(wrap, lp)
+            card = wrap
+            handler.postDelayed(hideCardRunnable, 45_000)
+        } catch (e: Exception) {
+            Store.log("Aviso de mensagem: ${e.message}"); notifyMessage(c)
+        }
     }
 
     /** Aviso por cima do Waze quando chega uma mensagem com o telemóvel ligado ao carro. */
@@ -594,7 +674,7 @@ class CarLinkService : Service() {
         /** Nova mensagem com o carro ligado: aviso e contador no botão. */
         fun newMessage(c: pt.jq.meu308.msg.Conversation) {
             val s = instance ?: return
-            s.handler.post { s.notifyMessage(c) }
+            s.handler.post { s.showMessageCard(c) }
         }
 
         /** Chamado depois de a permissão "Telefone" ser dada, para começar a seguir as chamadas. */
