@@ -69,6 +69,19 @@ private fun Trip.quality(offset: Int): Int = rawHex.takeIf { it.length >= (offse
 
 val Trip.endPoint: Geo? get() = plausible(endLat, endLon)
 
+/** Morada de partida: onde terminou a viagem anterior (o carro só envia a morada do fim). */
+fun Trip.startAddress(all: List<Trip>): String? =
+    all.filter { it.endDate <= startDate && it != this }.maxByOrNull { it.endDate }?.endAddress?.let { prettyAddress(it) }
+
+/** Morada aproximada a partir de coordenadas (serviço de moradas do Android). Chamar fora da thread principal. */
+@Suppress("DEPRECATION")
+fun reverseGeocode(ctx: android.content.Context, g: Geo): String? = try {
+    android.location.Geocoder(ctx, PT).getFromLocation(g.lat, g.lon, 1)?.firstOrNull()?.let { a ->
+        listOfNotNull(a.thoroughfare?.let { t -> listOfNotNull(t, a.subThoroughfare).joinToString(" ") }, a.locality ?: a.subAdminArea)
+            .joinToString(", ").ifBlank { null }
+    }
+} catch (_: Exception) { null }
+
 /** Início: usa o fim da viagem anterior; o início enviado pelo carro só se tiver boa qualidade. */
 fun Trip.startPoint(all: List<Trip>): Geo? {
     val prev = all.filter { it.endDate <= startDate && it != this }.maxByOrNull { it.endDate }

@@ -287,7 +287,23 @@ fun TripDetail(t: Trip, onBack: () -> Unit) {
                     Text(fmtNum(t.distanceKm, 1), style = MaterialTheme.typography.displayLarge)
                     Text(" km", style = MaterialTheme.typography.titleLarge, color = Palette.Nevoa, modifier = Modifier.padding(bottom = 10.dp))
                 }
-                prettyAddress(t.endAddress)?.let { Text("Até $it", style = MaterialTheme.typography.bodyLarge) }
+                val known = remember(t, all) { t.startAddress(all) }
+                val from by androidx.compose.runtime.produceState(known, t.number, start) {
+                    if (value == null && start != null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reverseGeocode(ctx, start) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Palette.Giz))
+                    Spacer(Modifier.width(10.dp))
+                    Text("De " + (from ?: "local desconhecido"), style = MaterialTheme.typography.bodyLarge,
+                        color = if (from == null) Palette.Nevoa else Palette.Giz)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Palette.Ambar))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Até " + (prettyAddress(t.endAddress) ?: "local desconhecido"), style = MaterialTheme.typography.bodyLarge,
+                        color = if (t.endAddress == null) Palette.Nevoa else Palette.Giz)
+                }
             }
             val cost = Store.costOf(t)
             val hours = t.durationSec / 3600.0
