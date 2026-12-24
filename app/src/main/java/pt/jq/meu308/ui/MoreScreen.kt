@@ -297,7 +297,7 @@ private fun CarModeSettings() {
         "phone" -> "Ouve-se pela coluna do telemóvel, como o Waze."
         else -> "Pelo Bluetooth de música: só se ouve com a fonte \"Bluetooth\" no rádio."
     }, color = Palette.Nevoa, style = MaterialTheme.typography.bodySmall)
-    OutlinedButton({ pt.jq.meu308.msg.Speaker.say(ctx, "Olá. Esta é a voz das mensagens do Meu 308.") }) { Text("Testar a voz") }
+    OutlinedButton({ pt.jq.meu308.msg.Speaker.say(ctx, "Olá. Esta é a voz das mensagens do Meu 308.", test = true) }) { Text("Testar a voz") }
 
     var readAloud by remember { mutableStateOf(Store.readAloud) }
     SwitchRow("Ler logo em voz alta, sem esperar", "Desligado: aparece um aviso por cima do Waze e escolhe Ouvir ou Responder. Só com o carro ligado.", readAloud) {

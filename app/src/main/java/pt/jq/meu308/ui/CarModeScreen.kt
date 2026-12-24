@@ -239,6 +239,11 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
     var listening by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     val canReply = c.reply != null
+    // O carro desligou-se: a conversa acaba logo e não se fala mais (nada pela coluna do telemóvel).
+    val carStatus by Store.status.collectAsState()
+    LaunchedEffect(carStatus.connected) {
+        if (!carStatus.connected) { listener.cancel(); listening = false; Speaker.stop(); onDismiss() }
+    }
 
     fun end(sent: Boolean) {
         listener.cancel(); listening = false

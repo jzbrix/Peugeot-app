@@ -198,8 +198,10 @@ object Speaker {
     private lateinit var app: Context
 
     /** Fala o texto; [onDone] é chamado quando acabou de falar (ou se não foi possível). */
-    fun say(ctx: Context, text: String, onDone: (() -> Unit)? = null) {
+    fun say(ctx: Context, text: String, onDone: (() -> Unit)? = null, test: Boolean = false) {
         app = ctx.applicationContext
+        // Sem carro ligado nunca fala (só o botão "Testar a voz").
+        if (!test && !Store.status.value.connected) { Store.log("Voz: carro desligado, não falo"); return }
         if (pt.jq.meu308.bt.CarLinkService.inCall) { onDone?.let { main.post(it) }; return } // nunca falar por cima de uma chamada
         queue.addLast(text to onDone)
         if (tts == null) {

@@ -276,6 +276,7 @@ class CarLinkService : Service() {
 
     /** O carro desligou-se: fecha a app e o Modo carro se não voltar a ligar em 15 s. */
     private fun scheduleClose() {
+        pt.jq.meu308.msg.Speaker.stop()
         if (!Store.closeOnDisconnect) return
         handler.removeCallbacks(closeRunnable)
         handler.postDelayed(closeRunnable, 15_000)

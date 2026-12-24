@@ -36,6 +36,8 @@ class VoiceActivity : ComponentActivity() {
         val created = System.currentTimeMillis()
         lifecycleScope.launch { Store.closeEvent.collect { t -> if (t > created) finish() } }
 
+        // Recriada pelo Android (ex.: depois de a app ser fechada): não recomeça a conversa sozinha.
+        if (savedInstanceState != null || !Store.status.value.connected) { finish(); return }
         val key = intent.getStringExtra(CarModeActivity.EXTRA_CONV)
         val action = intent.getStringExtra(CarModeActivity.EXTRA_ACTION) ?: "voice"
         setContent {

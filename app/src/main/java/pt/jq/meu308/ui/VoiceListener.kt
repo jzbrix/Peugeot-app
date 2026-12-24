@@ -68,8 +68,10 @@ class VoiceListener(private val ctx: Context) {
         /** true = sim, false = não, null = não percebeu. */
         fun yesNo(s: String?): Boolean? {
             val t = norm(s ?: return null)
+            // Frases compridas são conversa ou rádio, não uma resposta.
+            if (t.split(" ").count { it.isNotBlank() } > 4) return null
             if (Regex("\\b(nao|cancela|cancelar|deixa|agora nao|esquece|nada)\\b").containsMatchIn(t)) return false
-            if (Regex("\\b(sim|quero|ok|okay|pode|claro|vamos|le|ler|ouvir|responder|responde|isso|pois|exato)\\b").containsMatchIn(t)) return true
+            if (Regex("\\b(sim|quero|ok|okay|pode|claro|vamos|ler|ouvir|responder|responde|exato)\\b").containsMatchIn(t)) return true
             return null
         }
 
