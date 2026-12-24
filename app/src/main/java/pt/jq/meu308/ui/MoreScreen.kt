@@ -262,8 +262,12 @@ private fun CarModeSettings() {
         )
     }
 
+    var card by remember { mutableStateOf(Store.messageCard) }
+    SwitchRow("Aviso grande quando chega uma mensagem",
+        "Desligado: aparece só o número de mensagens novas no botão flutuante.", card) { card = it; Store.messageCard = it }
+
     var bubble by remember { mutableStateOf(Store.bubble) }
-    SwitchRow("Botão flutuante do Modo carro", "Um botão redondo por cima do Waze (e das outras apps) enquanto está ligado ao carro. Pode arrastá-lo.", bubble) {
+    SwitchRow("Botão flutuante do Modo carro", "Por cima do Waze enquanto está ligado ao carro: em cima o carro (atalhos), em baixo as mensagens novas. Pode arrastá-lo.", bubble) {
         bubble = it; Store.bubble = it; CarLinkService.refreshBubble()
     }
 

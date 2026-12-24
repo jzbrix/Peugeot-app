@@ -394,40 +394,51 @@ class CarLinkService : Service() {
         if (bubble != null || bubbleDismissed || !Store.bubble || !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WindowManager::class.java)
         val d = resources.displayMetrics.density
-        val size = (60 * d).toInt()
-        val icon = ImageView(this).apply {
+        val w = (58 * d).toInt(); val topH = (58 * d).toInt(); val botH = (46 * d).toInt(); val h = topH + botH
+        val r = 18 * d
+        // Retângulo de cantos arredondados: em cima o carro, em baixo as mensagens novas.
+        val car = ImageView(this).apply {
             setImageResource(R.drawable.ic_car)
             setColorFilter(0xFF141C26.toInt())
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xFFF4A73B.toInt())
-                setStroke((3 * d).toInt(), 0xFF141C26.toInt())
+                setColor(0xFFF4A73B.toInt()); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
             val pad = (14 * d).toInt(); setPadding(pad, pad, pad, pad)
+        }
+        val chat = ImageView(this).apply {
+            setImageResource(R.drawable.ic_chat)
+            val pad = (3 * d).toInt(); setPadding(pad, pad, pad, pad)
+        }
+        val count = android.widget.TextView(this).apply {
+            textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((5 * d).toInt(), 0, 0, 0)
+        }
+        val msgs = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(0xFF1E2733.toInt()); cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            }
+            addView(chat, android.widget.LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt()))
+            addView(count)
+        }
+        val v = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            background = GradientDrawable().apply { cornerRadius = r; setColor(0xFF1E2733.toInt()); setStroke((2 * d).toInt(), 0xFF141C26.toInt()) }
+            clipToOutline = true
             elevation = 8 * d
+            addView(car, android.widget.LinearLayout.LayoutParams(w, topH))
+            addView(msgs, android.widget.LinearLayout.LayoutParams(w, botH))
+            contentDescription = "Modo carro e mensagens novas"
         }
-        val badge = android.widget.TextView(this).apply {
-            setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE0533F.toInt()) }
-            elevation = 10 * d
-            visibility = View.GONE
-        }
-        val v = android.widget.FrameLayout(this).apply {
-            addView(icon, android.widget.FrameLayout.LayoutParams(size, size))
-            val bs = (24 * d).toInt()
-            addView(badge, android.widget.FrameLayout.LayoutParams(bs, bs, Gravity.TOP or Gravity.END))
-            contentDescription = "Abrir o Modo carro"
-        }
-        bubbleIcon = icon; bubbleBadge = badge
+        bubbleChat = chat; bubbleCount = count; bubbleMsgs = msgs
         val dm = resources.displayMetrics
         val lp = WindowManager.LayoutParams(
-            size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = Store.bubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - size - (8 * d).toInt())
-            y = Store.bubbleY.takeIf { it >= 0 } ?: (dm.heightPixels * 0.35f).toInt()
+            x = Store.bubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - w - (8 * d).toInt())
+            y = (Store.bubbleY.takeIf { it >= 0 } ?: (dm.heightPixels * 0.35f).toInt()).coerceIn(0, dm.heightPixels - h)
         }
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var downAt = 0L
         v.setOnTouchListener { _, e ->
@@ -437,8 +448,8 @@ class CarLinkService : Service() {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (Math.abs(dx) > 10 * d || Math.abs(dy) > 10 * d) moved = true
                     if (moved) {
-                        lp.x = (startX + dx).toInt().coerceIn(0, dm.widthPixels - size)
-                        lp.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - size)
+                        lp.x = (startX + dx).toInt().coerceIn(0, dm.widthPixels - w)
+                        lp.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - h)
                         try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
                     }
                     true
@@ -450,16 +461,16 @@ class CarLinkService : Service() {
                         android.widget.Toast.makeText(this, "Botão escondido até à próxima ligação ao carro", android.widget.Toast.LENGTH_SHORT).show()
                     } else if (moved) {
                         // Encosta ao lado mais próximo.
-                        lp.x = if (lp.x + size / 2 < dm.widthPixels / 2) (8 * d).toInt() else dm.widthPixels - size - (8 * d).toInt()
+                        lp.x = if (lp.x + w / 2 < dm.widthPixels / 2) (8 * d).toInt() else dm.widthPixels - w - (8 * d).toInt()
                         try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
                         Store.bubbleX = lp.x; Store.bubbleY = lp.y
-                    } else {
+                    } else if (e.y < topH) {
                         try {
-                            // Painel pequeno com os atalhos; o Waze continua visível.
+                            // Carro: painel pequeno com os atalhos; o Waze continua visível.
                             startActivity(Intent(this, pt.jq.meu308.QuickPanelActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                         } catch (_: Exception) {}
-                    }
+                    } else openNewestMessage()
                     true
                 }
                 else -> false
@@ -468,22 +479,48 @@ class CarLinkService : Service() {
         try { wm.addView(v, lp); bubble = v; bubbleLp = lp; updateBadge(pt.jq.meu308.msg.Messages.conversations.value) } catch (e: Exception) { Store.log("Botão flutuante: ${e.message}") }
     }
 
+    private fun newConversations(list: List<pt.jq.meu308.msg.Conversation>): List<pt.jq.meu308.msg.Conversation> {
+        val now = System.currentTimeMillis()
+        // Só as mensagens que chegaram depois de ligar ao carro.
+        return list.filter { it.unread && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }
+    }
+
+    /** Parte de baixo do botão: vai logo para a mensagem mais recente ("Tem uma mensagem de… Quer ouvir?"). */
+    private fun openNewestMessage() {
+        val c = newConversations(pt.jq.meu308.msg.Messages.conversations.value).maxByOrNull { it.updated }
+        if (c == null) {
+            android.widget.Toast.makeText(this, "Sem mensagens novas", android.widget.Toast.LENGTH_SHORT).show(); return
+        }
+        hideCard()
+        try {
+            startActivity(Intent(this, pt.jq.meu308.VoiceActivity::class.java).putExtra(CarModeActivity.EXTRA_CONV, c.key)
+                .putExtra(CarModeActivity.EXTRA_ACTION, "voice")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        } catch (_: Exception) {}
+    }
+
+    fun refreshBadge() = updateBadge(pt.jq.meu308.msg.Messages.conversations.value)
+
     fun hideBubble() {
         bubble?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
-        bubble = null; bubbleIcon = null; bubbleBadge = null
+        bubble = null; bubbleChat = null; bubbleCount = null; bubbleMsgs = null
         hideCard()
     }
 
-    private var bubbleIcon: ImageView? = null
-    private var bubbleBadge: android.widget.TextView? = null
+    private var bubbleChat: ImageView? = null
+    private var bubbleCount: android.widget.TextView? = null
+    private var bubbleMsgs: View? = null
 
-    /** Número de conversas por ler no botão; o botão fica verde quando há mensagens. */
+    /** Número de conversas novas na parte de baixo do botão; fica verde quando há mensagens. */
     private fun updateBadge(list: List<pt.jq.meu308.msg.Conversation>) {
-        val now = System.currentTimeMillis()
-        // Só as mensagens que chegaram depois de ligar ao carro.
-        val n = list.count { it.unread && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }
-        bubbleBadge?.apply { text = if (n > 9) "9+" else "$n"; visibility = if (n > 0) View.VISIBLE else View.GONE }
-        (bubbleIcon?.background as? GradientDrawable)?.setColor(if (n > 0) 0xFF5CC8A1.toInt() else 0xFFF4A73B.toInt())
+        val n = newConversations(list).size
+        val on = n > 0
+        bubbleCount?.apply {
+            text = if (n > 9) "9+" else "$n"; visibility = if (on) View.VISIBLE else View.GONE
+            setTextColor(0xFF141C26.toInt())
+        }
+        bubbleChat?.setColorFilter(if (on) 0xFF141C26.toInt() else 0xFF6B7785.toInt())
+        (bubbleMsgs?.background as? GradientDrawable)?.setColor(if (on) 0xFF5CC8A1.toInt() else 0xFF1E2733.toInt())
         if (n == 0) try { getSystemService(NotificationManager::class.java).cancel(5) } catch (_: Exception) {}
     }
 
@@ -699,7 +736,8 @@ class CarLinkService : Service() {
         /** Nova mensagem com o carro ligado: aviso e contador no botão. */
         fun newMessage(c: pt.jq.meu308.msg.Conversation) {
             val s = instance ?: return
-            s.handler.post { s.showMessageCard(c) }
+            // Por defeito só o contador no botão; o aviso grande só se for escolhido nas Definições.
+            s.handler.post { if (Store.messageCard || s.bubble == null) s.showMessageCard(c) else s.refreshBadge() }
         }
 
         /** Chamado depois de a permissão "Telefone" ser dada, para começar a seguir as chamadas. */

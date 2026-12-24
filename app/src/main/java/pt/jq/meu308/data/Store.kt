@@ -228,6 +228,11 @@ object Store {
     /** Quando o telemóvel se ligou ao carro (para só contar mensagens novas). */
     @Volatile var connectedAt: Long = 0L
 
+    /** Aviso grande por cima do Waze quando chega uma mensagem (senão só o contador no botão). */
+    var messageCard: Boolean
+        get() = prefs.getBoolean("messageCard", false)
+        set(v) = prefs.edit().putBoolean("messageCard", v).apply()
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()
