@@ -395,8 +395,9 @@ class CarLinkService : Service() {
         if (bubble != null || bubbleDismissed || !Store.bubble || !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WindowManager::class.java)
         val d = resources.displayMetrics.density
-        val w = (58 * d).toInt(); val topH = (58 * d).toInt(); val botH = (46 * d).toInt(); val h = topH + botH
-        val r = 18 * d
+        // Do tamanho do botão "+" do Waze.
+        val w = (70 * d).toInt(); val topH = (70 * d).toInt(); val botH = (56 * d).toInt(); val h = topH + botH
+        val r = 22 * d
         // Retângulo de cantos arredondados: em cima o carro, em baixo as mensagens novas.
         val car = ImageView(this).apply {
             setImageResource(R.drawable.ic_car)
@@ -404,14 +405,14 @@ class CarLinkService : Service() {
             background = GradientDrawable().apply {
                 setColor(0xFFF4A73B.toInt()); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            val pad = (14 * d).toInt(); setPadding(pad, pad, pad, pad)
+            val pad = (17 * d).toInt(); setPadding(pad, pad, pad, pad)
         }
         val chat = ImageView(this).apply {
             setImageResource(R.drawable.ic_chat)
             val pad = (3 * d).toInt(); setPadding(pad, pad, pad, pad)
         }
         val count = android.widget.TextView(this).apply {
-            textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            textSize = 21f; setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding((5 * d).toInt(), 0, 0, 0)
         }
         val msgs = android.widget.LinearLayout(this).apply {
@@ -419,7 +420,7 @@ class CarLinkService : Service() {
             background = GradientDrawable().apply {
                 setColor(0xFF1E2733.toInt()); cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
-            addView(chat, android.widget.LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt()))
+            addView(chat, android.widget.LinearLayout.LayoutParams((28 * d).toInt(), (28 * d).toInt()))
             addView(count)
         }
         val v = android.widget.LinearLayout(this).apply {
