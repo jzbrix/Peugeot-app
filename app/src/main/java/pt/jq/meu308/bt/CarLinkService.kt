@@ -284,6 +284,7 @@ class CarLinkService : Service() {
     private fun onCarConnected() {
         handler.removeCallbacks(closeRunnable)
         bubbleDismissed = false
+        Store.connectedAt = System.currentTimeMillis()
         Nav.navUsed = false
         watchCalls(true)
         showBubble()
@@ -479,7 +480,8 @@ class CarLinkService : Service() {
     /** Número de conversas por ler no botão; o botão fica verde quando há mensagens. */
     private fun updateBadge(list: List<pt.jq.meu308.msg.Conversation>) {
         val now = System.currentTimeMillis()
-        val n = list.count { it.unread && now - it.updated < 3 * 3600_000L }
+        // Só as mensagens que chegaram depois de ligar ao carro.
+        val n = list.count { it.unread && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }
         bubbleBadge?.apply { text = if (n > 9) "9+" else "$n"; visibility = if (n > 0) View.VISIBLE else View.GONE }
         (bubbleIcon?.background as? GradientDrawable)?.setColor(if (n > 0) 0xFF5CC8A1.toInt() else 0xFFF4A73B.toInt())
         if (n == 0) try { getSystemService(NotificationManager::class.java).cancel(5) } catch (_: Exception) {}
@@ -749,6 +751,13 @@ class BluetoothConnectReceiver : BroadcastReceiver() {
             val isCar = d != null && (if (Store.carAddress.isNotEmpty()) d.address.equals(Store.carAddress, ignoreCase = true) else looksLikeCar(d, nm))
             if (isCar) setSpeakerVolume(context)
         }
+        if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
+            @Suppress("DEPRECATION")
+            val d: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            val isCar = d != null && Store.carAddress.isNotEmpty() && d.address.equals(Store.carAddress, ignoreCase = true)
+            if (isCar) lowerSpeakerVolume(context)
+            return
+        }
         if (CarLinkService.isRunning) return
         if (!Store.alwaysOn) {
             // Só arranca quando liga um dispositivo Bluetooth — e, se já conhecemos o carro, só o carro.
@@ -788,6 +797,29 @@ class BluetoothConnectReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Store.log("Volume da coluna: ${e.message}")
         }
+    }
+
+    /** Saiu do carro: o som volta à coluna do telemóvel; baixa-a para o volume escolhido (ex.: 20%). */
+    private fun lowerSpeakerVolume(ctx: Context) {
+        val pct = Store.speakerVolumeOff
+        if (pct <= 0) return
+        val pending = goAsync()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                val am = ctx.getSystemService(android.media.AudioManager::class.java)
+                @Suppress("DEPRECATION")
+                if (!am.isBluetoothA2dpOn) {
+                    val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                    val target = (max * pct / 100.0).toInt().coerceIn(1, max)
+                    if (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > target) {
+                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+                        Store.log("Saiu do carro: volume da coluna do telemóvel baixado para $pct%")
+                    }
+                }
+            } catch (e: Exception) {
+                Store.log("Volume da coluna: ${e.message}")
+            } finally { pending.finish() }
+        }, 2500)
     }
 
     /** Antes de conhecer o carro: só rádios de carro / mãos-livres, ou nomes como "Peugeot". */

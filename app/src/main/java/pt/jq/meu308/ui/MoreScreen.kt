@@ -248,6 +248,20 @@ private fun CarModeSettings() {
         )
     }
 
+    var volOff by remember { mutableStateOf(Store.speakerVolumeOff) }
+    SwitchRow("Baixar o volume da coluna do telemóvel ao sair do carro",
+        "Quando o telemóvel se desliga do carro. Só baixa, nunca sobe.", volOff > 0) {
+        volOff = if (it) 20 else 0; Store.speakerVolumeOff = volOff
+    }
+    if (volOff > 0) {
+        Text("Volume ao sair: $volOff%", style = MaterialTheme.typography.bodyMedium)
+        androidx.compose.material3.Slider(
+            value = volOff.toFloat(), onValueChange = { volOff = (it / 5).toInt() * 5 },
+            onValueChangeFinished = { Store.speakerVolumeOff = volOff.coerceAtLeast(5) },
+            valueRange = 5f..100f,
+        )
+    }
+
     var bubble by remember { mutableStateOf(Store.bubble) }
     SwitchRow("Botão flutuante do Modo carro", "Um botão redondo por cima do Waze (e das outras apps) enquanto está ligado ao carro. Pode arrastá-lo.", bubble) {
         bubble = it; Store.bubble = it; CarLinkService.refreshBubble()

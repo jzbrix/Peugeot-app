@@ -97,7 +97,7 @@ class QuickPanelActivity : ComponentActivity() {
         val convs by Messages.conversations.collectAsState()
         val last = trips.maxByOrNull { it.endDate }
         val now = System.currentTimeMillis()
-        val unread = convs.filter { it.unread && now - it.updated < 3 * 3600_000L }.take(2)
+        val unread = convs.filter { it.unread && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }.take(2)
 
         Column(
             Modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(24.dp)).background(Palette.Painel)

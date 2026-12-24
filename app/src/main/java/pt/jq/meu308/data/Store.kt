@@ -220,6 +220,14 @@ object Store {
         get() = prefs.getBoolean("onlyWhenUnlocked", true)
         set(v) = prefs.edit().putBoolean("onlyWhenUnlocked", v).apply()
 
+    /** Volume da coluna do telemóvel ao desligar do carro (0 = não mexer). Só baixa. */
+    var speakerVolumeOff: Int
+        get() = prefs.getInt("speakerVolumeOff", 20)
+        set(v) = prefs.edit().putInt("speakerVolumeOff", v).apply()
+
+    /** Quando o telemóvel se ligou ao carro (para só contar mensagens novas). */
+    @Volatile var connectedAt: Long = 0L
+
     var dayOffset: Int
         get() = prefs.getInt("dayOffset", 0)
         set(v) = prefs.edit().putInt("dayOffset", v).apply()
