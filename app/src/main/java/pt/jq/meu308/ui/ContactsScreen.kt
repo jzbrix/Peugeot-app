@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,7 +69,7 @@ import kotlinx.coroutines.withContext
 import pt.jq.meu308.msg.Speaker
 import java.text.Normalizer
 
-data class PhoneNumber(val number: String, val label: String)
+data class PhoneNumber(val number: String, val label: String, val primary: Boolean = false)
 data class Contact(val id: Long, val name: String, val starred: Boolean, val numbers: List<PhoneNumber>) {
     val norm = normalize(name)
 }
@@ -78,7 +79,7 @@ private fun normalize(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
 
 private fun loadContacts(ctx: Context): List<Contact> {
     val res = mutableMapOf<Long, Contact>()
-    val proj = arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.TYPE, Phone.LABEL, Phone.STARRED)
+    val proj = arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.TYPE, Phone.LABEL, Phone.STARRED, Phone.IS_SUPER_PRIMARY)
     ctx.contentResolver.query(Phone.CONTENT_URI, proj, null, null, Phone.DISPLAY_NAME_PRIMARY + " ASC")?.use { c ->
         while (c.moveToNext()) {
             val id = c.getLong(0)
@@ -87,12 +88,14 @@ private fun loadContacts(ctx: Context): List<Contact> {
             val label = Phone.getTypeLabel(ctx.resources, c.getInt(3), c.getString(4)).toString()
             val old = res[id] ?: Contact(id, name, c.getInt(5) == 1, emptyList())
             val digits = num.filter { it.isDigit() }.takeLast(9)
-            if (old.numbers.none { it.number.filter { ch -> ch.isDigit() }.takeLast(9) == digits }) {
-                res[id] = old.copy(numbers = old.numbers + PhoneNumber(num, label))
-            }
+            val primary = c.getInt(6) == 1
+            val same = old.numbers.indexOfFirst { it.number.filter { ch -> ch.isDigit() }.takeLast(9) == digits }
+            if (same < 0) res[id] = old.copy(numbers = old.numbers + PhoneNumber(num, label, primary))
+            else if (primary) res[id] = old.copy(numbers = old.numbers.mapIndexed { i, n -> if (i == same) n.copy(primary = true) else n })
         }
     }
-    return res.values.sortedBy { it.norm }
+    // O número predefinido (escolhido nos Contactos do Android) fica sempre em primeiro.
+    return res.values.map { it.copy(numbers = it.numbers.sortedByDescending { n -> n.primary }) }.sortedBy { it.norm }
 }
 
 /** Procura por nome: todas as palavras ditas têm de começar uma palavra do nome. */
@@ -168,9 +171,12 @@ fun ContactsScreen(onClose: () -> Unit) {
     }
 
     fun choose(c: Contact, fromVoice: Boolean) {
-        if (c.numbers.size == 1) {
-            if (fromVoice) { autoCall = c.name to c.numbers[0]; Speaker.say(ctx, "A ligar a ${c.name}") }
-            else call(ctx, c.numbers[0].number)
+        val def = c.numbers.firstOrNull { it.primary }
+        if (c.numbers.size == 1 || (fromVoice && def != null)) {
+            // Por voz com número predefinido: liga logo para esse (pode cancelar nos 3 segundos).
+            val n = def ?: c.numbers[0]
+            if (fromVoice) { autoCall = c.name to n; Speaker.say(ctx, "A ligar a ${c.name}" + if (c.numbers.size > 1) ", ${n.label}" else "") }
+            else call(ctx, n.number)
         } else {
             selected = c
             if (fromVoice) Speaker.say(ctx, "${c.name}. Escolha o número.")
@@ -250,15 +256,18 @@ fun ContactsScreen(onClose: () -> Unit) {
                 sel.numbers.forEach { n ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.PainelAlto)
+                            .then(if (n.primary) Modifier.border(2.dp, Palette.Ambar, RoundedCornerShape(18.dp)) else Modifier)
                             .clickable { call(ctx, n.number) }.padding(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Filled.Call, null, tint = Palette.Verde, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.width(16.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(n.label, style = MaterialTheme.typography.titleLarge, color = Palette.Giz)
                             Text(n.number, color = Palette.Nevoa, style = MaterialTheme.typography.bodyLarge)
                         }
+                        if (n.primary) Text("Predefinido", color = Palette.Asfalto, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.Ambar).padding(horizontal = 10.dp, vertical = 4.dp))
                     }
                 }
             }
@@ -352,7 +361,8 @@ private fun ContactList(list: List<Contact>, onClick: (Contact) -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(c.name, style = MaterialTheme.typography.titleLarge, color = Palette.Giz, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (c.numbers.size == 1) c.numbers[0].label else "${c.numbers.size} números",
+                    Text(if (c.numbers.size == 1) c.numbers[0].label
+                        else "${c.numbers.size} números" + (c.numbers.firstOrNull { it.primary }?.let { " · predefinido: ${it.label}" } ?: ""),
                         color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
                 }
                 Icon(Icons.Filled.Call, "Ligar", tint = Palette.Verde, modifier = Modifier.size(30.dp))
