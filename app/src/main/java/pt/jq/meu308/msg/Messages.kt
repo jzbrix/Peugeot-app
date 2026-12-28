@@ -186,7 +186,9 @@ class MessageListener : NotificationListenerService() {
 object Speaker {
     private var tts: TextToSpeech? = null
     private var ready = false
-    private val queue = ArrayDeque<Pair<String, (() -> Unit)?>>()
+    private val queue = ArrayDeque<Triple<String, (() -> Unit)?, Boolean>>()
+    /** A fala atual não pode usar o canal de chamada (ex.: antes de ligar a alguém). */
+    private var currentNoCall = false
     private var current: (() -> Unit)? = null
     /** Mantém o canal de chamada aberto entre falas (durante uma conversa por voz). */
     private var held = false
@@ -198,12 +200,12 @@ object Speaker {
     private lateinit var app: Context
 
     /** Fala o texto; [onDone] é chamado quando acabou de falar (ou se não foi possível). */
-    fun say(ctx: Context, text: String, onDone: (() -> Unit)? = null, test: Boolean = false) {
+    fun say(ctx: Context, text: String, onDone: (() -> Unit)? = null, test: Boolean = false, noCall: Boolean = false) {
         app = ctx.applicationContext
         // Sem carro ligado nunca fala (só o botão "Testar a voz").
         if (!test && !Store.status.value.connected) { Store.log("Voz: carro desligado, não falo"); return }
         if (pt.jq.meu308.bt.CarLinkService.inCall) { onDone?.let { main.post(it) }; return } // nunca falar por cima de uma chamada
-        queue.addLast(text to onDone)
+        queue.addLast(Triple(text, onDone, noCall))
         if (tts == null) {
             tts = TextToSpeech(app) { st ->
                 ready = st == TextToSpeech.SUCCESS
@@ -227,7 +229,8 @@ object Speaker {
 
     private fun next() {
         if (busy || !ready) return
-        val (text, cb) = queue.removeFirstOrNull() ?: run { if (!held) release(); return }
+        val (text, cb, nc) = queue.removeFirstOrNull() ?: run { if (!held) release(); return }
+        currentNoCall = nc
         busy = true
         current = cb
         val id = "fala${counter++ % 4}"
@@ -238,7 +241,7 @@ object Speaker {
     private val am get() = app.getSystemService(AudioManager::class.java)
 
     private fun play(f: java.io.File) {
-        val out = Store.voiceOutput
+        val out = if (currentNoCall && Store.voiceOutput == "call") "phone" else Store.voiceOutput
         when (out) {
             "call" -> if (callAudio) startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null)
             else if (startCallAudio()) {

@@ -112,6 +112,8 @@ private fun search(all: List<Contact>, query: String): List<Contact> {
 }
 
 private fun call(ctx: Context, number: String) {
+    // Fecha a voz da app antes de ligar, para não ficar uma chamada a mais no rádio.
+    Speaker.stop()
     val canCall = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
     val i = Intent(if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)))
     try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
@@ -175,11 +177,11 @@ fun ContactsScreen(onClose: () -> Unit) {
         if (c.numbers.size == 1 || (fromVoice && def != null)) {
             // Por voz com número predefinido: liga logo para esse (pode cancelar nos 3 segundos).
             val n = def ?: c.numbers[0]
-            if (fromVoice) { autoCall = c.name to n; Speaker.say(ctx, "A ligar a ${c.name}" + if (c.numbers.size > 1) ", ${n.label}" else "") }
+            if (fromVoice) { autoCall = c.name to n; Speaker.say(ctx, "A ligar a ${c.name}" + if (c.numbers.size > 1) ", ${n.label}" else "", noCall = true) }
             else call(ctx, n.number)
         } else {
             selected = c
-            if (fromVoice) Speaker.say(ctx, "${c.name}. Escolha o número.")
+            if (fromVoice) Speaker.say(ctx, "${c.name}. Escolha o número.", noCall = true)
         }
     }
 
@@ -189,9 +191,9 @@ fun ContactsScreen(onClose: () -> Unit) {
         val hit = heard.firstOrNull { search(list, it).isNotEmpty() } ?: heard.first()
         val found = search(list, hit)
         when {
-            found.isEmpty() -> Speaker.say(ctx, "Não encontrei $hit")
+            found.isEmpty() -> Speaker.say(ctx, "Não encontrei $hit", noCall = true)
             found.size == 1 -> choose(found[0], fromVoice = true)
-            else -> { letters = normalize(hit).uppercase(); tab = 3; Speaker.say(ctx, "Encontrei ${found.size} contactos. Escolha no ecrã.") }
+            else -> { letters = normalize(hit).uppercase(); tab = 3; Speaker.say(ctx, "Encontrei ${found.size} contactos. Escolha no ecrã.", noCall = true) }
         }
     }
     fun listen() {
