@@ -243,11 +243,8 @@ object Speaker {
     private fun play(f: java.io.File) {
         val out = if (currentNoCall && Store.voiceOutput == "call") "phone" else Store.voiceOutput
         when (out) {
-            "call" -> if (callAudio) startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null)
-            else if (startCallAudio()) {
-                // O rádio precisa de um instante para abrir o canal de chamada.
-                main.postDelayed({ startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null) }, 1200)
-            } else startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
+            "call" -> if (callAudio || startCallAudio()) whenCallReady { startPlayer(f, AudioAttributes.USAGE_VOICE_COMMUNICATION, null) }
+            else startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
             "phone" -> startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, speaker())
             else -> startPlayer(f, AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, null)
         }
@@ -257,6 +254,25 @@ object Speaker {
         am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
 
     private var callAudio = false
+    private var callAudioSince = 0L
+
+    /**
+     * O rádio demora a abrir o canal de chamada (mostra o "100000…" e só depois liga o som):
+     * espera que o canal esteja mesmo ligado e mais um pouco, para não se perderem as primeiras palavras.
+     */
+    @Suppress("DEPRECATION")
+    private fun whenCallReady(start: Long = System.currentTimeMillis(), go: () -> Unit) {
+        val active = try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            else am.isBluetoothScoOn
+        } catch (_: Exception) { true }
+        val now = System.currentTimeMillis()
+        when {
+            active && now - callAudioSince >= 2500 -> go()
+            now - start > 6000 -> { Store.log("Voz: o canal de chamada demorou a abrir"); go() }
+            else -> main.postDelayed({ whenCallReady(start, go) }, 200)
+        }
+    }
 
     /** Abre o canal de chamada Bluetooth (SCO) para o carro. */
     @Suppress("DEPRECATION")
@@ -275,6 +291,7 @@ object Speaker {
                 am.isBluetoothScoOn = true
             }
             callAudio = true
+            callAudioSince = System.currentTimeMillis()
             true
         } catch (e: Exception) {
             Store.log("Voz: ${e.message}"); false

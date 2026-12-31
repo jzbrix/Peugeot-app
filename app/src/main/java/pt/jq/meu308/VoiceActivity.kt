@@ -60,6 +60,8 @@ class VoiceActivity : ComponentActivity() {
                             onStopAll = { finish() },
                             onDismiss = {
                                 done.add(c.key)
+                                // Ouvida ou não, sai do contador de mensagens novas.
+                                Messages.markRead(c)
                                 val now = System.currentTimeMillis()
                                 val next = Messages.conversations.value
                                     .filter { it.unread && it.key !in done && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }
