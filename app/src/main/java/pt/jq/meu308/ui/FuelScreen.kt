@@ -161,7 +161,7 @@ fun FuelScreen() {
 
 /**
  * Litros, preço por litro e total de um abastecimento. Os litros vêm do nível do depósito e podem ser corrigidos.
- * Muda um valor e a app calcula o outro: litros ou €/L → total; total → €/L.
+ * Mudar litros ou total recalcula sempre o €/L; mudar o €/L recalcula o total.
  */
 @Composable
 private fun RefuelPriceDialog(r: Refuel, onClose: () -> Unit) {
@@ -181,8 +181,10 @@ private fun RefuelPriceDialog(r: Refuel, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = liters, label = { Text("Litros") }, suffix = { Text("L") }, singleLine = true,
-                    onValueChange = { v -> liters = clean(v); val nl = num(liters); val np = num(price)
-                        if (nl != null && np != null) total = fmtNum(nl * np, 2) },
+                    onValueChange = { v -> liters = clean(v); val nl = num(liters); val nt = num(total); val np = num(price)
+                        // O preço por litro é sempre o que se calcula (é o total do talão que manda).
+                        if (nl != null && nl > 0 && nt != null) price = fmtNum(nt / nl, 3)
+                        else if (nl != null && np != null) total = fmtNum(nl * np, 2) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     supportingText = { Text("Pelo nível do depósito (${r.fromPct}% → ${r.toPct}%): ≈ ${fmtNum(est, 1)} L") },
                 )
