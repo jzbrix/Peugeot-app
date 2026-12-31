@@ -106,6 +106,7 @@ private fun utcMidnightToLocal(ms: Long): Long {
 fun TripsScreen(openTrip: (Trip) -> Unit) {
     val trips by Store.trips.collectAsState()
     Store.prices.collectAsState().value // recompõe quando o preço muda
+    Store.refuels.collectAsState().value
     var period by rememberSaveable { mutableStateOf(Period.MONTH) }
     var custom by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
     var picking by remember { mutableStateOf(false) }

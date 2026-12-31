@@ -679,6 +679,7 @@ class CarLinkService : Service() {
             nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "Ligação ao carro", NotificationManager.IMPORTANCE_MIN))
             nm.createNotificationChannel(NotificationChannel(CH_TRIPS, "Novas viagens", NotificationManager.IMPORTANCE_DEFAULT))
             nm.createNotificationChannel(NotificationChannel(CH_CAR, "Modo carro", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CH_FUEL, "Abastecimentos", NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
@@ -719,15 +720,16 @@ class CarLinkService : Service() {
             val i = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "fuel")
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             val pi = PendingIntent.getActivity(this, 2, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val n = NotificationCompat.Builder(this, CH_TRIPS)
+            val n = NotificationCompat.Builder(this, CH_FUEL)
                 .setSmallIcon(R.drawable.ic_fuel)
                 .setContentTitle("Abasteceu cerca de ${"%.0f".format(Locale.getDefault(), liters)} L")
-                .setContentText("Toque para atualizar o preço do gasóleo.")
+                .setContentText("Que preço pagou por litro? Toque para indicar.")
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()
-            getSystemService(NotificationManager::class.java).notify(3, n)
-        } catch (_: SecurityException) {}
+            getSystemService(NotificationManager::class.java).notify(6, n)
+            Store.log("Aviso de abastecimento mostrado")
+        } catch (_: SecurityException) { Store.log("Aviso de abastecimento: sem permissão de notificações") }
     }
 
     companion object {
@@ -757,6 +759,7 @@ class CarLinkService : Service() {
         private const val IDLE_TIMEOUT_MS = 120_000L
         private const val CH_SERVICE = "servico"
         private const val CH_TRIPS = "viagens"
+        private const val CH_FUEL = "abastecimentos"
         private const val CH_CAR = "modo_carro"
         const val ACTION_SIMULATE = "pt.jq.meu308.SIMULATE"
         const val ACTION_SIMULATE_END = "pt.jq.meu308.SIMULATE_END"

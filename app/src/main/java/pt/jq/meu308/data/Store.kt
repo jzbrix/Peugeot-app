@@ -26,7 +26,7 @@ data class CarStatus(
 data class FuelPrice(val since: Long, val eurPerLiter: Double)
 
 /** Abastecimento detetado pela subida do nível de combustível entre viagens. */
-data class Refuel(val date: Long, val fromPct: Int, val toPct: Int, val liters: Double)
+data class Refuel(val date: Long, val fromPct: Int, val toPct: Int, val liters: Double, val price: Double? = null)
 
 /** Litros gastos numa viagem (o carro envia microlitros). */
 val Trip.liters: Double get() = consumption / 1_000_000.0
@@ -60,7 +60,8 @@ object Store {
         _trips.value = loadTrips()
         _prices.value = loadArray("precos.json") { FuelPrice(it.getLong("since"), it.getDouble("eur")) }.sortedBy { it.since }
         _refuels.value = loadArray("abastecimentos.json") {
-            Refuel(it.getLong("date"), it.getInt("from"), it.getInt("to"), it.getDouble("liters"))
+            Refuel(it.getLong("date"), it.getInt("from"), it.getInt("to"), it.getDouble("liters"),
+                if (it.has("price")) it.getDouble("price") else null)
         }.sortedByDescending { it.date }
         val lf = File(dir, "registo.txt")
         if (lf.exists()) _log.value = lf.readLines().takeLast(500)
@@ -81,7 +82,35 @@ object Store {
     fun priceAt(sec: Long): Double? =
         _prices.value.lastOrNull { it.since <= sec }?.eurPerLiter ?: _prices.value.firstOrNull()?.eurPerLiter
 
-    fun costOf(t: Trip): Double? = priceAt(t.endDate)?.let { it * t.liters }
+    /**
+     * Custo por litro do gasóleo que está no depósito num dado momento.
+     * Em cada abastecimento mistura o que lá estava com o que entrou, ao preço pago:
+     * ex.: 14% a 1,90 € + 86% a 2,00 € → 1,986 €/L até ao abastecimento seguinte.
+     */
+    fun tankPriceAt(sec: Long): Double? {
+        var cur = _prices.value.firstOrNull()?.eurPerLiter ?: return null
+        val before = _refuels.value.filter { it.date <= sec }.sortedBy { it.date }
+        if (before.isEmpty()) return priceAt(sec)
+        for (r in before) {
+            val paid = r.price ?: priceAt(r.date) ?: cur
+            cur = if (r.toPct > 0) (r.fromPct * cur + (r.toPct - r.fromPct) * paid) / r.toPct else paid
+        }
+        return cur
+    }
+
+    fun costOf(t: Trip): Double? = tankPriceAt(t.startDate)?.let { it * t.liters }
+
+    /** Preço pago num abastecimento (o indicado, ou o que estava em vigor). */
+    fun paidAt(r: Refuel): Double? = r.price ?: priceAt(r.date)
+
+    @Synchronized
+    fun setRefuelPrice(r: Refuel, eur: Double) {
+        val list = _refuels.value.map { if (it.date == r.date) it.copy(price = eur) else it }
+        _refuels.value = list
+        saveRefuels(list)
+        // Passa a ser o preço em vigor a partir desse abastecimento (até haver outro).
+        setPrice(eur, r.date)
+    }
 
     @Synchronized
     fun setPrice(eur: Double, since: Long = System.currentTimeMillis() / 1000) {
@@ -100,6 +129,7 @@ object Store {
 
     private fun saveRefuels(list: List<Refuel>) = saveArray("abastecimentos.json", list) {
         JSONObject().put("date", it.date).put("from", it.fromPct).put("to", it.toPct).put("liters", it.liters)
+            .apply { it.price?.let { p -> put("price", p) } }
     }
 
     /** Se o nível subiu em relação à viagem anterior, regista um abastecimento. */
