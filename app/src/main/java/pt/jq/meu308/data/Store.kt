@@ -63,6 +63,7 @@ object Store {
             Refuel(it.getLong("date"), it.getInt("from"), it.getInt("to"), it.getDouble("liters"),
                 if (it.has("price")) it.getDouble("price") else null)
         }.sortedByDescending { it.date }
+        _lastBackup.value = prefs.getLong("lastBackup", 0L)
         val lf = File(dir, "registo.txt")
         if (lf.exists()) _log.value = lf.readLines().takeLast(500)
     }
@@ -122,6 +123,7 @@ object Store {
         val list = (_prices.value.filter { it.since != since } + FuelPrice(since, eur)).sortedBy { it.since }
         _prices.value = list
         saveArray("precos.json", list) { JSONObject().put("since", it.since).put("eur", it.eurPerLiter) }
+        scheduleBackup()
         log("Preço do combustível: %.3f €/L".format(Locale.US, eur))
     }
 
@@ -132,10 +134,15 @@ object Store {
         saveRefuels(list)
     }
 
-    private fun saveRefuels(list: List<Refuel>) = saveArray("abastecimentos.json", list) {
-        JSONObject().put("date", it.date).put("from", it.fromPct).put("to", it.toPct).put("liters", it.liters)
-            .apply { it.price?.let { p -> put("price", p) } }
+    private fun saveRefuels(list: List<Refuel>) {
+        saveArray("abastecimentos.json", list) { it.toJson() }
+        scheduleBackup()
     }
+
+    private fun Refuel.toJson() = JSONObject().put("date", date).put("from", fromPct).put("to", toPct).put("liters", liters)
+        .apply { price?.let { p -> put("price", p) } }
+    private fun refuelFromJson(o: JSONObject) = Refuel(o.getLong("date"), o.getInt("from"), o.getInt("to"), o.getDouble("liters"),
+        if (o.has("price")) o.getDouble("price") else null)
 
     /** Se o nível subiu em relação à viagem anterior, regista um abastecimento. */
     private fun detectRefuel(list: List<Trip>, t: Trip): Refuel? {
@@ -329,6 +336,7 @@ object Store {
         val tmp = File(dir, "viagens.json.tmp")
         tmp.writeText(arr.toString())
         tmp.renameTo(tripsFile())
+        scheduleBackup()
     }
 
     private fun loadTrips(): List<Trip> = try {
@@ -341,7 +349,107 @@ object Store {
         emptyList()
     }
 
-    fun exportJson(): String = JSONArray().also { a -> _trips.value.forEach { a.put(it.toJson()) } }.toString(2)
+    fun exportJson(): String = exportAll()
+
+    // ---------- cópia de segurança ----------
+    private val noBackupKeys = setOf("backupUri", "lastBackup", "lastBackupError")
+
+    /** Todos os dados num só ficheiro: viagens, abastecimentos, preços e definições. */
+    fun exportAll(): String {
+        val settings = JSONObject()
+        prefs.all.forEach { (k, v) ->
+            if (k in noBackupKeys || v == null) return@forEach
+            settings.put(k, JSONObject().put("t", when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; else -> "s" })
+                .put("v", if (v is Set<*>) JSONArray(v.toList()) else v))
+        }
+        return JSONObject()
+            .put("app", "Meu 308").put("formato", 1).put("exportado", System.currentTimeMillis() / 1000)
+            .put("viagens", JSONArray().also { a -> _trips.value.forEach { a.put(it.toJson()) } })
+            .put("abastecimentos", JSONArray().also { a -> _refuels.value.forEach { a.put(it.toJson()) } })
+            .put("precos", JSONArray().also { a -> _prices.value.forEach { a.put(JSONObject().put("since", it.since).put("eur", it.eurPerLiter)) } })
+            .put("definicoes", settings)
+            .toString(1)
+    }
+
+    /** Junta os dados de uma cópia aos que já existem (nada é apagado). Devolve um resumo. */
+    @Synchronized
+    fun importAll(text: String): String {
+        val o = JSONObject(text)
+        // Também aceita o formato antigo (só uma lista de viagens).
+        val tripsArr = if (o.has("viagens")) o.getJSONArray("viagens") else JSONArray(text)
+        val incoming = (0 until tripsArr.length()).map { tripFromJson(tripsArr.getJSONObject(it)) }
+        val cur = _trips.value
+        val newTrips = incoming.filter { t -> cur.none { it.number == t.number && it.startDate == t.startDate } }
+        val trips = (cur + newTrips).sortedByDescending { it.startDate }
+        _trips.value = trips; saveTrips(trips)
+        var nRef = 0
+        if (o.has("abastecimentos")) {
+            val a = o.getJSONArray("abastecimentos")
+            val inc = (0 until a.length()).map { refuelFromJson(a.getJSONObject(it)) }
+            val have = _refuels.value.associateBy { it.date }.toMutableMap()
+            inc.forEach { r -> val old = have[r.date]; if (old == null || (old.price == null && r.price != null)) { if (old == null) nRef++; have[r.date] = r } }
+            val l = have.values.sortedByDescending { it.date }
+            _refuels.value = l; saveRefuels(l)
+        }
+        if (o.has("precos")) {
+            val a = o.getJSONArray("precos")
+            val inc = (0 until a.length()).map { a.getJSONObject(it).let { p -> FuelPrice(p.getLong("since"), p.getDouble("eur")) } }
+            val l = (_prices.value.filter { p -> inc.none { it.since == p.since } } + inc).sortedBy { it.since }
+            _prices.value = l
+            saveArray("precos.json", l) { JSONObject().put("since", it.since).put("eur", it.eurPerLiter) }
+        }
+        if (o.has("definicoes")) {
+            val d = o.getJSONObject("definicoes"); val e = prefs.edit()
+            d.keys().forEach { k ->
+                if (k in noBackupKeys) return@forEach
+                val x = d.getJSONObject(k)
+                when (x.getString("t")) {
+                    "b" -> e.putBoolean(k, x.getBoolean("v")); "i" -> e.putInt(k, x.getInt("v"))
+                    "l" -> e.putLong(k, x.getLong("v")); "f" -> e.putFloat(k, x.getDouble("v").toFloat())
+                    else -> if (x.get("v") is String) e.putString(k, x.getString("v"))
+                }
+            }
+            e.apply()
+        }
+        val msg = "Importado: ${newTrips.size} viagens novas, $nRef abastecimentos novos"
+        log(msg)
+        return msg
+    }
+
+    /** Ficheiro no Google Drive (ou noutro sítio) onde a cópia automática é escrita. */
+    var backupUri: String
+        get() = prefs.getString("backupUri", "") ?: ""
+        set(v) = prefs.edit().putString("backupUri", v).apply()
+    private val _lastBackup = MutableStateFlow(0L)
+    val lastBackup: StateFlow<Long> = _lastBackup
+
+    private val backupHandler by lazy { android.os.Handler(android.os.HandlerThread("copia").apply { start() }.looper) }
+    private val backupRunnable = Runnable { backupNow() }
+
+    /** Faz a cópia uns segundos depois da última alteração (junta várias viagens seguidas numa só cópia). */
+    fun scheduleBackup() {
+        if (!::appCtx.isInitialized || backupUri.isEmpty()) return
+        backupHandler.removeCallbacks(backupRunnable)
+        backupHandler.postDelayed(backupRunnable, 20_000)
+    }
+
+    /** Escreve a cópia agora. Devolve true se correu bem. */
+    fun backupNow(): Boolean {
+        val u = backupUri.ifEmpty { return false }
+        return try {
+            appCtx.contentResolver.openOutputStream(android.net.Uri.parse(u), "wt")!!.use { it.write(exportAll().toByteArray()) }
+            val now = System.currentTimeMillis() / 1000
+            prefs.edit().putLong("lastBackup", now).remove("lastBackupError").apply()
+            _lastBackup.value = now
+            log("Cópia de segurança guardada")
+            true
+        } catch (e: Exception) {
+            prefs.edit().putString("lastBackupError", e.message ?: "erro").apply()
+            log("Cópia de segurança falhou: ${e.message}")
+            false
+        }
+    }
+    val lastBackupError: String? get() = prefs.getString("lastBackupError", null)
 
     // ---------- registo ----------
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())

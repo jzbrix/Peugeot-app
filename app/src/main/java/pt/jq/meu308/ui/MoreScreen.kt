@@ -127,11 +127,10 @@ fun MoreScreen() {
         }
 
         HorizontalDivider(color = Palette.PainelAlto)
+        BackupSection()
+
+        HorizontalDivider(color = Palette.PainelAlto)
         Text("Viagens guardadas", style = MaterialTheme.typography.titleMedium)
-        Button({
-            val i = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_TEXT, Store.exportJson())
-            ctx.startActivity(Intent.createChooser(i, "Exportar viagens"))
-        }) { Text("Exportar viagens") }
         Text("Se o relógio do carro estava errado, pode mover as datas de todas as viagens:",
             color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -330,4 +329,60 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
         }
         Switch(checked, onChange)
     }
+}
+
+/** Exportar / importar todos os dados e cópia automática para um ficheiro no Google Drive. */
+@Composable
+private fun BackupSection() {
+    val ctx = LocalContext.current
+    val last by Store.lastBackup.collectAsState()
+    var uri by remember { mutableStateOf(Store.backupUri) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val stamp = { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }
+
+    val exportTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+        if (u != null) msg = try {
+            ctx.contentResolver.openOutputStream(u, "wt")!!.use { it.write(Store.exportAll().toByteArray()) }; "Dados exportados."
+        } catch (e: Exception) { "Não foi possível exportar: ${e.message}" }
+    }
+    val importFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) msg = try {
+            Store.importAll(ctx.contentResolver.openInputStream(u)!!.use { it.readBytes().decodeToString() })
+        } catch (e: Exception) { "Ficheiro inválido: ${e.message}" }
+    }
+    val chooseAuto = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+        if (u != null) {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(u,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (_: Exception) {}
+            Store.backupUri = u.toString(); uri = u.toString()
+            Thread { val ok = Store.backupNow(); msg = if (ok) "Cópia automática ligada." else "Não consegui escrever no ficheiro: ${Store.lastBackupError}" }.start()
+        }
+    }
+
+    Text("Cópia de segurança", style = MaterialTheme.typography.titleMedium)
+    Text("Viagens, abastecimentos, preços e definições.", color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ exportTo.launch("meu308-${stamp()}.json") }) { Text("Exportar tudo") }
+        OutlinedButton({ importFrom.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Importar") }
+    }
+
+    Text("Cópia automática no Google Drive", style = MaterialTheme.typography.titleSmall)
+    if (uri.isEmpty()) {
+        Text("Escolha \"Drive\" no ecrã que vai abrir (menu ☰ do canto) e uma pasta. A app atualiza esse ficheiro sempre que chegam viagens ou muda um abastecimento.",
+            color = Palette.Nevoa, style = MaterialTheme.typography.bodyMedium)
+        Button({ chooseAuto.launch("meu308-copia.json") }) { Text("Ligar cópia automática") }
+    } else {
+        Text(
+            if (last > 0) "Última cópia: ${fmtDateShort(last)}" + (Store.lastBackupError?.let { "\nÚltima tentativa falhou: $it" } ?: "")
+            else "Ainda sem cópia.",
+            color = if (Store.lastBackupError != null) Palette.Ambar else Palette.Nevoa, style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ Thread { msg = if (Store.backupNow()) "Cópia feita." else "Falhou: ${Store.lastBackupError}" }.start() }) { Text("Copiar agora") }
+            TextButton({ Store.backupUri = ""; uri = "" }) { Text("Desligar") }
+        }
+    }
+    msg?.let { Text(it, color = Palette.Ambar, style = MaterialTheme.typography.bodyMedium) }
 }
