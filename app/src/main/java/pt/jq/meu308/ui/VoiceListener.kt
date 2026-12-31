@@ -66,6 +66,13 @@ class VoiceListener(private val ctx: Context) {
         private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
         /** true = sim, false = não, null = não percebeu. */
+        /** "Parar", "chega", "sair"…: acabar com as mensagens todas. */
+        fun stop(s: String?): Boolean {
+            val t = norm(s ?: return false)
+            if (t.split(" ").count { it.isNotBlank() } > 4) return false
+            return Regex("\\b(parar|pare|para tudo|chega|terminar|termina|sair|fechar|fecha|acabar|acaba)\\b").containsMatchIn(t)
+        }
+
         fun yesNo(s: String?): Boolean? {
             val t = norm(s ?: return null)
             // Frases compridas são conversa ou rádio, não uma resposta.

@@ -230,7 +230,16 @@ private fun ConversationDialog(c: Conversation, action: String = "open", onFinis
 
 /** Conversa por voz; [compact] = painel pequeno no fundo do ecrã, com o Waze visível por cima. */
 @Composable
-fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean, onFinished: (sent: Boolean) -> Unit = {}, onDismiss: () -> Unit) {
+fun ConversationPanel(
+    c: Conversation, action: String = "open", compact: Boolean, onFinished: (sent: Boolean) -> Unit = {},
+    /** Parar tudo (várias mensagens seguidas); sem isto, "parar" fecha só esta. */
+    onStopAll: (() -> Unit)? = null,
+    /** Dito antes de "Tem uma mensagem de…" (ex.: "Mensagem seguinte."). */
+    intro: String? = null,
+    /** Não fechar o canal de áudio no fim (quem chama trata disso: há mais mensagens a seguir). */
+    keepAudio: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     val ctx = LocalContext.current
     val listener = remember { VoiceListener(ctx) }
     var step by remember { mutableStateOf(Step.IDLE) }
@@ -242,13 +251,18 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
     // O carro desligou-se: a conversa acaba logo e não se fala mais (nada pela coluna do telemóvel).
     val carStatus by Store.status.collectAsState()
     LaunchedEffect(carStatus.connected) {
-        if (!carStatus.connected) { listener.cancel(); listening = false; Speaker.stop(); onDismiss() }
+        if (!carStatus.connected) { listener.cancel(); listening = false; Speaker.stop(); (onStopAll ?: onDismiss)() }
     }
 
     fun end(sent: Boolean) {
         listener.cancel(); listening = false
-        Speaker.hold(ctx, false)
+        if (!keepAudio) Speaker.hold(ctx, false)
         onDismiss(); onFinished(sent)
+    }
+    fun stopAll() {
+        listener.cancel(); listening = false; Speaker.stop()
+        if (!keepAudio) Speaker.hold(ctx, false)
+        (onStopAll ?: onDismiss)()
     }
     fun ask(text: String, onDone: () -> Unit) { prompt = text; listener.cancel(); listening = false; Speaker.say(ctx, text, onDone) }
     fun hear(onResult: (String?) -> Unit) {
@@ -308,9 +322,10 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
         step = Step.ASK_REPLY
         ask(if (retry) "Diga sim ou não. Quer responder?" else "Quer responder?") {
             hear { r ->
+                if (VoiceListener.stop(r)) { ask("Está bem.") { stopAll() }; return@hear }
                 when (VoiceListener.yesNo(r)) {
                     true -> dictate()
-                    false -> ask("Está bem.") { end(false) }
+                    false -> if (onStopAll != null) end(false) else ask("Está bem.") { end(false) }
                     null -> if (!retry) askReply(retry = true) else ask("Pode escolher no ecrã.") { step = Step.IDLE }
                 }
             }
@@ -323,12 +338,13 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
     }
     fun askListen(retry: Boolean = false) {
         step = Step.ASK_LISTEN
-        val intro = if (c.isGroup) "Tem uma mensagem no grupo ${c.title}, no ${c.app}." else "Tem uma mensagem de ${c.title}, no ${c.app}."
-        ask(if (retry) "Diga sim ou não. Quer ouvir?" else "$intro Quer ouvir?") {
+        val introText = if (c.isGroup) "Tem uma mensagem no grupo ${c.title}, no ${c.app}." else "Tem uma mensagem de ${c.title}, no ${c.app}."
+        ask(if (retry) "Diga sim ou não. Quer ouvir?" else listOfNotNull(intro, "$introText Quer ouvir?").joinToString(" ")) {
             hear { r ->
+                if (VoiceListener.stop(r)) { ask("Está bem.") { stopAll() }; return@hear }
                 when (VoiceListener.yesNo(r)) {
                     true -> read()
-                    false -> ask("Está bem.") { end(false) }
+                    false -> if (onStopAll != null) end(false) else ask("Está bem.") { end(false) }
                     null -> if (!retry) askListen(retry = true) else ask("Pode escolher no ecrã.") { step = Step.IDLE }
                 }
             }
@@ -344,7 +360,7 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
             else -> askListen()
         }
     }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { listener.cancel(); Speaker.hold(ctx, false) } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { listener.cancel(); if (!keepAudio) Speaker.hold(ctx, false) } }
 
     val body: @Composable () -> Unit = {
         Column(
@@ -391,9 +407,13 @@ fun ConversationPanel(c: Conversation, action: String = "open", compact: Boolean
             }
             val close = Triple("Fechar", false) { Speaker.stop(); end(false) }
             when (step) {
-                Step.ASK_LISTEN -> Buttons(Triple("Ouvir", true) { stopVoice(); read() }, Triple("Agora não", false) { Speaker.stop(); end(false) })
+                Step.ASK_LISTEN -> if (onStopAll != null) Buttons(Triple("Ouvir", true) { stopVoice(); read() },
+                    Triple("Seguinte", false) { Speaker.stop(); end(false) }, Triple("Parar", false) { stopAll() })
+                else Buttons(Triple("Ouvir", true) { stopVoice(); read() }, Triple("Agora não", false) { Speaker.stop(); end(false) })
                 Step.READING -> Buttons(Triple("Parar", false) { Speaker.stop(); end(false) })
-                Step.ASK_REPLY -> Buttons(Triple("Responder", true) { stopVoice(); dictate() }, Triple("Não", false) { Speaker.stop(); end(false) })
+                Step.ASK_REPLY -> if (onStopAll != null) Buttons(Triple("Responder", true) { stopVoice(); dictate() },
+                    Triple("Seguinte", false) { Speaker.stop(); end(false) }, Triple("Parar", false) { stopAll() })
+                else Buttons(Triple("Responder", true) { stopVoice(); dictate() }, Triple("Não", false) { Speaker.stop(); end(false) })
                 Step.DICTATE -> Buttons(Triple("Cancelar", false) { Speaker.stop(); end(false) })
                 Step.CONFIRM -> pending?.let { p ->
                     Text("\u201C$p\u201D", style = MaterialTheme.typography.titleLarge, color = Palette.Giz,

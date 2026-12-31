@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
@@ -44,9 +48,28 @@ class VoiceActivity : ComponentActivity() {
             Meu308Theme {
                 Surface(color = Color.Transparent, contentColor = Palette.Giz, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                     val convs by Messages.conversations.collectAsState()
-                    val c = convs.firstOrNull { it.key == key }
-                    if (c == null) finish()
-                    else ConversationPanel(c, action, compact = true, onDismiss = { finish() })
+                    // Várias mensagens: no fim de cada uma (ouvida, respondida ou "não") passa à seguinte.
+                    var cur by remember { mutableStateOf(key) }
+                    var curAction by remember { mutableStateOf(action) }
+                    var intro by remember { mutableStateOf<String?>(null) }
+                    val done = remember { mutableStateListOf<String>() }
+                    val c = convs.firstOrNull { it.key == cur }
+                    if (c == null) { if (cur != null) finish() }
+                    else androidx.compose.runtime.key(c.key) {
+                        ConversationPanel(c, curAction, compact = true, intro = intro, keepAudio = true,
+                            onStopAll = { finish() },
+                            onDismiss = {
+                                done.add(c.key)
+                                val now = System.currentTimeMillis()
+                                val next = Messages.conversations.value
+                                    .filter { it.unread && it.key !in done && it.updated >= Store.connectedAt && now - it.updated < 3 * 3600_000L }
+                                    .maxByOrNull { it.updated }
+                                if (next == null) {
+                                    cur = null
+                                    pt.jq.meu308.msg.Speaker.say(this@VoiceActivity, if (done.size > 1) "Não há mais mensagens." else "Está bem.") { finish() }
+                                } else { intro = "Mensagem seguinte."; curAction = "voice"; cur = next.key }
+                            })
+                    }
                 }
             }
         }
@@ -54,4 +77,5 @@ class VoiceActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(true) }
     override fun onPause() { super.onPause(); pt.jq.meu308.bt.CarLinkService.bubbleHidden(false) }
+    override fun onDestroy() { super.onDestroy(); pt.jq.meu308.msg.Speaker.hold(this, false) }
 }
