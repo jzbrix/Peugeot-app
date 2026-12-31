@@ -93,7 +93,9 @@ object Store {
         if (before.isEmpty()) return priceAt(sec)
         for (r in before) {
             val paid = r.price ?: priceAt(r.date) ?: cur
-            cur = if (r.toPct > 0) (r.fromPct * cur + (r.toPct - r.fromPct) * paid) / r.toPct else paid
+            // Mistura o que havia no depósito com os litros que entraram (estimados ou corrigidos à mão).
+            val had = r.fromPct / 100.0 * tankLiters
+            cur = if (had + r.liters > 0) (had * cur + r.liters * paid) / (had + r.liters) else paid
         }
         return cur
     }
@@ -103,9 +105,12 @@ object Store {
     /** Preço pago num abastecimento (o indicado, ou o que estava em vigor). */
     fun paidAt(r: Refuel): Double? = r.price ?: priceAt(r.date)
 
+    /** Litros estimados pelo nível do depósito (antes de qualquer correção). */
+    fun estimatedLiters(r: Refuel) = (r.toPct - r.fromPct) / 100.0 * tankLiters
+
     @Synchronized
-    fun setRefuelPrice(r: Refuel, eur: Double) {
-        val list = _refuels.value.map { if (it.date == r.date) it.copy(price = eur) else it }
+    fun setRefuel(r: Refuel, liters: Double, eur: Double) {
+        val list = _refuels.value.map { if (it.date == r.date) it.copy(liters = liters, price = eur) else it }
         _refuels.value = list
         saveRefuels(list)
         // Passa a ser o preço em vigor a partir desse abastecimento (até haver outro).

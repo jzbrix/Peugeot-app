@@ -64,7 +64,7 @@ fun FuelScreen() {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text("Abasteceu a ${fmtDateShort(r.date)}", style = MaterialTheme.typography.titleMedium, color = Palette.Asfalto)
-                Text("Cerca de ${fmtNum(r.liters)} L (${r.fromPct}% → ${r.toPct}%). Toque para indicar o preço que pagou por litro.",
+                Text("Cerca de ${fmtNum(r.liters)} L (${r.fromPct}% → ${r.toPct}%). Toque para confirmar os litros e o preço.",
                     style = MaterialTheme.typography.bodyMedium, color = Palette.Asfalto)
             }
         }
@@ -128,9 +128,9 @@ fun FuelScreen() {
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("≈ ${fmtNum(r.liters)} L", style = Readout)
+                    Text((if (r.price != null) "" else "≈ ") + "${fmtNum(r.liters, 1)} L", style = Readout)
                     Store.paidAt(r)?.let {
-                        Text("≈ ${fmtEur(it * r.liters)}", style = MaterialTheme.typography.labelMedium, color = Palette.Ambar)
+                        Text((if (r.price != null) "" else "≈ ") + fmtEur(it * r.liters), style = MaterialTheme.typography.labelMedium, color = Palette.Ambar)
                     }
                 }
                 IconButton({ Store.deleteRefuel(r) }) {
@@ -159,30 +159,50 @@ fun FuelScreen() {
     }
 }
 
-/** Preço pago num abastecimento; muda as contas das viagens a partir dele. */
+/**
+ * Litros, preço por litro e total de um abastecimento. Os litros vêm do nível do depósito e podem ser corrigidos.
+ * Muda um valor e a app calcula o outro: litros ou €/L → total; total → €/L.
+ */
 @Composable
 private fun RefuelPriceDialog(r: Refuel, onClose: () -> Unit) {
-    val start = Store.paidAt(r)
-    var input by remember { mutableStateOf(start?.let { fmtNum(it, 3) } ?: "") }
-    val parsed = input.replace(',', '.').toDoubleOrNull()
-    val ok = parsed != null && parsed > 0.3 && parsed < 5
+    fun num(s: String) = s.replace(',', '.').toDoubleOrNull()
+    fun clean(s: String) = s.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(7)
+    val p0 = Store.paidAt(r)
+    var liters by remember { mutableStateOf(fmtNum(r.liters, 2)) }
+    var price by remember { mutableStateOf(p0?.let { fmtNum(it, 3) } ?: "") }
+    var total by remember { mutableStateOf(p0?.let { fmtNum(it * r.liters, 2) } ?: "") }
+    val l = num(liters); val p = num(price)
+    val ok = l != null && l > 0.5 && l < 150 && p != null && p > 0.3 && p < 5
+    val est = Store.estimatedLiters(r)
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Preço pago a ${fmtDateShort(r.date)}") },
+        title = { Text("Abastecimento de ${fmtDateShort(r.date)}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
-                    value = input, onValueChange = { input = it.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6) },
-                    suffix = { Text("€/L") }, singleLine = true,
+                    value = liters, label = { Text("Litros") }, suffix = { Text("L") }, singleLine = true,
+                    onValueChange = { v -> liters = clean(v); val nl = num(liters); val np = num(price)
+                        if (nl != null && np != null) total = fmtNum(nl * np, 2) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    supportingText = { Text("Pelo nível do depósito (${r.fromPct}% → ${r.toPct}%): ≈ ${fmtNum(est, 1)} L") },
+                )
+                OutlinedTextField(
+                    value = price, label = { Text("Preço por litro") }, suffix = { Text("€/L") }, singleLine = true,
+                    onValueChange = { v -> price = clean(v); val nl = num(liters); val np = num(price)
+                        if (nl != null && np != null) total = fmtNum(nl * np, 2) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
-                if (ok) Text("≈ ${fmtNum(r.liters)} L × ${fmtNum(parsed!!, 3)} € = ${fmtEur(parsed * r.liters)}",
-                    style = MaterialTheme.typography.bodyMedium, color = Palette.Ambar)
-                Text("As viagens a partir deste abastecimento passam a contar com este preço (misturado com o gasóleo que já estava no depósito).",
+                OutlinedTextField(
+                    value = total, label = { Text("Total pago") }, suffix = { Text("€") }, singleLine = true,
+                    onValueChange = { v -> total = clean(v); val nl = num(liters); val nt = num(total)
+                        if (nl != null && nl > 0 && nt != null) price = fmtNum(nt / nl, 3) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                Text("As viagens a partir deste abastecimento contam com este preço, misturado com o gasóleo que já estava no depósito.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.Nevoa)
             }
         },
-        confirmButton = { TextButton({ Store.setRefuelPrice(r, parsed!!); onClose() }, enabled = ok) { Text("Guardar") } },
+        confirmButton = { TextButton({ Store.setRefuel(r, l!!, p!!); onClose() }, enabled = ok) { Text("Guardar") } },
         dismissButton = { TextButton(onClose) { Text("Cancelar") } },
     )
 }
