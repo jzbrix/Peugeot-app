@@ -66,7 +66,7 @@ class VoiceActivity : ComponentActivity() {
                                     .maxByOrNull { it.updated }
                                 if (next == null) {
                                     cur = null
-                                    pt.jq.meu308.msg.Speaker.say(this@VoiceActivity, if (done.size > 1) "Não há mais mensagens." else "Está bem.") { finish() }
+                                    pt.jq.meu308.msg.Speaker.say(this@VoiceActivity, if (done.size > 1) "Não há mais mensagens." else "Está bem.", onDone = { finish() })
                                 } else { intro = "Mensagem seguinte."; curAction = "voice"; cur = next.key }
                             })
                     }
